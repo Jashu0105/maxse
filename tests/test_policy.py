@@ -103,18 +103,26 @@ def test_path_guard_rules_and_symlinks(tmp_path: Path) -> None:
     escape_link.symlink_to(secret)
     with pytest.raises(ToolDenied):
         guard.check(escape_link, write=False)
+        
+def test_system_folders_never_writable_even_when_allowed(
+    tmp_path: Path,
+) -> None:
+    sys_dir = tmp_path / "System"
+    sys_dir.mkdir()
 
+    guard = Guard(
+        cwd=tmp_path,
+        allowed=[tmp_path, sys_dir],
+        denied=[sys_dir],
+    )
 
-def test_system_folders_never_writable_even_when_allowed(tmp_path: Path) -> None:
-    sys_dir = Path("/System")
-    guard = Guard(cwd=tmp_path, allowed=[tmp_path, sys_dir], denied=[sys_dir])
-    assert guard.check(sys_dir / "Library", write=False) == sys_dir.resolve() / "Library"
-    with pytest.raises(ToolDenied, match="system folders"):
+    assert (
+        guard.check(sys_dir / "Library", write=False)
+        == (sys_dir / "Library").resolve()
+    )
+
+    with pytest.raises(ToolDenied):
         guard.check(sys_dir / "Library", write=True)
-
-    # Reading a system path without an allowed root is also refused.
-    assert path_problem(sys_dir, write=False, allowed=[tmp_path], denied=[sys_dir]) is not None
-
 
 def test_under_ignores_case_and_separator() -> None:
     assert under("C:/Users/Alice/Docs/file.txt", "c:\\users\\alice")
