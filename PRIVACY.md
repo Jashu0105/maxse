@@ -1,19 +1,40 @@
 # Privacy
 
-Maxse stores nothing user-related.
+Maxse stores no user data.
 
 ## What Maxse stores
 
-Nothing. Prompts, responses, history, file contents, screenshots, clipboard contents, and task results exist only in memory while Maxse runs, and they are cleared when it exits. Maxse writes no log files, no config files, and no cache.
+Nothing. Prompts, responses, conversation history, file contents, screenshots, clipboard contents, API keys, OAuth tokens, and task results exist only in memory while Maxse runs, and are cleared when the process exits. Maxse writes no log files, no config files, and no cache.
 
-## What leaves your machine
+## The one on-disk exception
 
-Nothing. In phase 1, Maxse makes no network calls.
+The only file or registry entry Maxse may write outside its own install folder is a login item, and only when you turn launch-at-login on (`maxse login on` or the menu/tray **Start at login** item). Turning it off removes what was written:
+
+- **macOS:** `~/Library/LaunchAgents/com.maxse.agent.plist`
+- **Windows:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Maxse`
+
+## Network destinations
+
+Every network destination Maxse can contact is listed below. No telemetry, analytics, crash reports, or update checks are ever sent.
+
+| Destination | When it is contacted | What is sent |
+| --- | --- | --- |
+| Local Ollama (`127.0.0.1:11434` or `MAXSE_OLLAMA_URL`) | Default local model runs | Conversation turns and tool results |
+| Ollama model registry (via local Ollama) | Only when the user confirms a missing model download | Model name (`ollama pull`) |
+| `api.anthropic.com` | Only when `MAXSE_PROVIDER=anthropic` (or `--provider anthropic`) is chosen | Conversation turns and approved tool outputs |
+| `MAXSE_OPENAI_BASE_URL` | Only when `MAXSE_PROVIDER=openai-compatible` is chosen | Conversation turns and approved tool outputs |
+| `html.duckduckgo.com` | Only when the user approves a `web_search` tool call | Search query string |
+| User-approved websites (`http`/`https`) | Only when the user approves `fetch_page` (checks `robots.txt` first) or `open_url` | Standard HTTP request with `User-Agent: Maxse/0.1 (personal assistant; respects robots.txt)` |
+| Playwright browser download | Once, only when the user manually runs `python -m playwright install chromium` | Browser binary download |
+| Local web interface (`127.0.0.1` only) | When `maxse gui`, `menubar`, or `tray` is running | Local loopback UI and API protected by a per-launch token |
+| `accounts.google.com` & `oauth2.googleapis.com` | Only when the user runs Google sign-in | OAuth 2.0 + PKCE authorization and token exchange |
+| `gmail.googleapis.com` | Only when signed in and the user approves Gmail search, read, or send | Approved search query, message ID, or outgoing email |
+| `www.googleapis.com/calendar/v3` | Only when signed in and the user approves reading calendar events | Time window query |
+| `login.microsoftonline.com` & `graph.microsoft.com` | Only when the user runs Outlook sign-in and approves Outlook mail or calendar tools | OAuth 2.0 + PKCE flow and approved mail/calendar requests |
+| PyPI (`pypi.org` / `files.pythonhosted.org`) | Only during installation (`pip` / `install.sh` / `install.ps1`) | Package downloads |
+
+Clipboard contents, email bodies, file contents, and web results are sent to the chosen model only after the corresponding tool runs (with per-action approval for sensitive reads, writes, external calls, destructive actions, and system actions). Trash and Recycle Bin moves are strictly local.
 
 ## How this is checked
 
-`tests/privacy/test_no_user_data_on_disk.py` runs Maxse with its home, temp, and config directories pointed at an empty sandbox, then fails if any file is left behind. CI runs this test on macOS and Windows.
-
-## Changes
-
-Every later phase adds its network destinations, and any on-disk exception, to this file before it ships.
+`tests/privacy/test_no_user_data_on_disk.py` runs Maxse subprocesses (including a verbose run with a secret task string and a scripted agent session) with home, temp, and XDG directories pointed at an empty sandbox, and fails if any file is left behind or if user text appears in logs.

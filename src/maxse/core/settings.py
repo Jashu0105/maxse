@@ -9,6 +9,8 @@ from dataclasses import dataclass
 SUPPORTED_PROVIDERS: frozenset[str] = frozenset({"ollama", "anthropic", "openai-compatible"})
 DEFAULT_PROVIDER = "ollama"
 DEFAULT_MODEL = "llama3.2:3b"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_STEP_LIMIT = 25
 MAX_STEP_LIMIT = 500
 
@@ -22,18 +24,52 @@ class Settings:
     provider: str = DEFAULT_PROVIDER
     model: str = DEFAULT_MODEL
     step_limit: int = DEFAULT_STEP_LIMIT
+    ollama_url: str = DEFAULT_OLLAMA_URL
+    openai_base_url: str | None = None
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
+    def from_env(
+        cls,
+        environ: Mapping[str, str] | None = None,
+        *,
+        provider_override: str | None = None,
+    ) -> Settings:
         env: Mapping[str, str] = os.environ if environ is None else environ
 
-        provider = (_text(env, "MAXSE_PROVIDER") or DEFAULT_PROVIDER).lower()
+        raw_provider = provider_override if provider_override else _text(env, "MAXSE_PROVIDER")
+        provider = (raw_provider or DEFAULT_PROVIDER).lower()
         if provider not in SUPPORTED_PROVIDERS:
             allowed = ", ".join(sorted(SUPPORTED_PROVIDERS))
             raise SettingsError(f"MAXSE_PROVIDER must be one of: {allowed}. Got {provider!r}.")
 
-        model = _text(env, "MAXSE_MODEL") or DEFAULT_MODEL
-        return cls(provider=provider, model=model, step_limit=_step_limit(env))
+        model = _resolve_model(env, provider)
+        ollama_url = (_text(env, "MAXSE_OLLAMA_URL") or DEFAULT_OLLAMA_URL).rstrip("/")
+        openai_base_url_raw = _text(env, "MAXSE_OPENAI_BASE_URL")
+        openai_base_url = openai_base_url_raw.rstrip("/") if openai_base_url_raw else None
+
+        if provider == "openai-compatible" and not openai_base_url:
+            raise SettingsError(
+                "MAXSE_OPENAI_BASE_URL is required when MAXSE_PROVIDER is 'openai-compatible'."
+            )
+
+        return cls(
+            provider=provider,
+            model=model,
+            step_limit=_step_limit(env),
+            ollama_url=ollama_url,
+            openai_base_url=openai_base_url,
+        )
+
+
+def _resolve_model(env: Mapping[str, str], provider: str) -> str:
+    explicit = _text(env, "MAXSE_MODEL")
+    if explicit is not None:
+        return explicit
+    if provider == "ollama":
+        return DEFAULT_MODEL
+    if provider == "anthropic":
+        return DEFAULT_ANTHROPIC_MODEL
+    raise SettingsError("MAXSE_MODEL is required when MAXSE_PROVIDER is 'openai-compatible'.")
 
 
 def _text(env: Mapping[str, str], name: str) -> str | None:

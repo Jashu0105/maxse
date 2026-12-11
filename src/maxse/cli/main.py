@@ -1,26 +1,67 @@
-"""Command-line entry point for Maxse.
-
-Phase 1: argument parsing, a chat and a run command that don't run tasks yet,
-and console-only logging with user content redacted.
-"""
+"""Command-line entry point for Maxse."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
+import importlib.metadata
 import logging
+import os
+import signal
 import sys
-from collections.abc import Sequence
+import time
+import webbrowser
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from maxse import __version__
+from maxse.connectors.google import GoogleError, GoogleSession, google_tools
+from maxse.connectors.oauth import OAuthError
+from maxse.connectors.outlook import OutlookError, OutlookSession, outlook_tools
+from maxse.core.agent import TaskResult, run_task
+from maxse.core.cancel import Cancelled, CancelToken
 from maxse.core.logging_setup import UserContent, configure_logging
-from maxse.core.settings import Settings, SettingsError
-from maxse.platform.common import OSName, current_os
+from maxse.core.settings import SUPPORTED_PROVIDERS, Settings, SettingsError
+from maxse.models.base import Message, Provider, ProviderError
+from maxse.models.factory import build_provider
+from maxse.platform.common.app import AppController, hotkeys_from_env
+from maxse.platform.common.detect import OSName, current_os
+from maxse.platform.common.system import SystemActionError
+from maxse.platform.macos.app import launch_agent_enabled, run_menubar, set_launch_agent
+from maxse.platform.windows.app import (
+    login_enabled as win_login_enabled,
+)
+from maxse.platform.windows.app import (
+    run_tray,
+)
+from maxse.platform.windows.app import (
+    set_login as win_set_login,
+)
+from maxse.safety.approval import ConsoleGate
+from maxse.safety.policy import Guard
+from maxse.tools.browser import BrowserSession, browser_tools
+from maxse.tools.desktop import DesktopControl, desktop_tools
+from maxse.tools.documents import document_tools
+from maxse.tools.files import file_tools
+from maxse.tools.registry import ToolRegistry
+from maxse.tools.shell import shell_tools
+from maxse.tools.system import system_tools
+from maxse.tools.web import web_tools
+from maxse.ui.console import ConsoleSink
+from maxse.ui.web.server import WebApp, WebServer
 
-NOT_BUILT_YET = "The agent arrives in a later phase. Nothing was run."
 DRY_RUN_NOTE = "dry run: no actions taken"
+_DESKTOP_TRUE: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
 logger = logging.getLogger(__name__)
+
+
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("maxse")
+    except importlib.metadata.PackageNotFoundError:
+        return __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,41 +69,139 @@ def build_parser() -> argparse.ArgumentParser:
         prog="maxse",
         description="Maxse: a local-first personal AI assistant.",
     )
-    parser.add_argument("--version", action="version", version=f"maxse {__version__}")
+    parser.add_argument("--version", action="version", version=f"maxse {_package_version()}")
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="allow an extra folder for this session (repeatable)",
+    )
     _add_shared_flags(parser, suppress_defaults=False)
 
     subcommands = parser.add_subparsers(dest="command", metavar="COMMAND")
-    run = subcommands.add_parser("run", help="run one task and exit")
-    run.add_argument("task", help="the task, in plain language")
-    _add_shared_flags(run, suppress_defaults=True)
+
+    run_p = subcommands.add_parser("run", help="run one task and exit")
+    run_p.add_argument("task", help="the task, in plain language")
+    _add_shared_flags(run_p, suppress_defaults=True)
+
+    gui_p = subcommands.add_parser("gui", help="start the local web interface")
+    _add_shared_flags(gui_p, suppress_defaults=True)
+
+    menubar_p = subcommands.add_parser("menubar", help="start the macOS menu bar app")
+    _add_shared_flags(menubar_p, suppress_defaults=True)
+
+    tray_p = subcommands.add_parser("tray", help="start the Windows system tray app")
+    _add_shared_flags(tray_p, suppress_defaults=True)
+
+    login_p = subcommands.add_parser("login", help="manage starting Maxse at login")
+    login_p.add_argument("action", choices=["on", "off", "status"])
+    _add_shared_flags(login_p, suppress_defaults=True)
+
     return parser
 
 
 def _add_shared_flags(parser: argparse.ArgumentParser, *, suppress_defaults: bool) -> None:
-    # On a subcommand the default is suppressed, so a flag given before the
-    # subcommand is not overwritten by the subcommand's own default.
-    default: Any = argparse.SUPPRESS if suppress_defaults else False
+    default: Any = argparse.SUPPRESS if suppress_defaults else None
+    bool_default: Any = argparse.SUPPRESS if suppress_defaults else False
     parser.add_argument(
         "--verbose",
         action="store_true",
-        default=default,
+        default=bool_default,
         help="show INFO logs on stderr",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        default=default,
+        default=bool_default,
         help="plan only; run no actions",
     )
+    parser.add_argument(
+        "--provider",
+        choices=sorted(SUPPORTED_PROVIDERS),
+        default=default,
+        help="override MAXSE_PROVIDER for this run",
+    )
+
+
+def build_tools(
+    extra_roots: Sequence[Path],
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    outlook: OutlookSession,
+) -> tuple[ToolRegistry, Guard]:
+    """Build the single session ToolRegistry and Guard."""
+    cwd = Path.cwd()
+    home = Path.home()
+    guard = Guard.for_os(cwd=cwd, home=home, os_name=current_os(), extra=extra_roots)
+    registry = ToolRegistry()
+    for pack in (
+        file_tools(guard),
+        document_tools(guard),
+        shell_tools(guard),
+        system_tools(),
+        desktop_tools(desktop),
+        web_tools(),
+        browser_tools(browser),
+        google_tools(google),
+        outlook_tools(outlook),
+    ):
+        for tool in pack:
+            registry.register(tool)
+    return registry, guard
+
+
+def _confirm_pull(model: str) -> bool:
+    try:
+        reply = input(f"The model '{model}' is not installed. Download it now? [y/N] ")
+    except EOFError:
+        return False
+    return reply.strip().lower() in {"y", "yes"}
+
+
+def _ask_secret(prompt: str) -> str:
+    return getpass.getpass(prompt)
+
+
+def _desktop_from_env() -> DesktopControl:
+    raw = os.environ.get("MAXSE_DESKTOP_CONTROL", "").strip().lower()
+    return DesktopControl(enabled=raw in _DESKTOP_TRUE)
+
+
+def _run_with_sigint_cancel(fn: Callable[[CancelToken], Any]) -> Any:
+    cancel = CancelToken()
+    prev_handler = signal.getsignal(signal.SIGINT)
+
+    def _on_sigint(_signum: int, _frame: Any) -> None:
+        cancel.cancel()
+
+    installed = False
+    try:
+        signal.signal(signal.SIGINT, _on_sigint)
+        installed = True
+    except ValueError:
+        # Not on the main thread (e.g. certain test harnesses).
+        installed = False
+
+    try:
+        return fn(cancel)
+    finally:
+        if installed:
+            signal.signal(signal.SIGINT, prev_handler)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging(verbose=bool(getattr(args, "verbose", False)))
     dry_run = bool(getattr(args, "dry_run", False))
+    provider_override = getattr(args, "provider", None)
+
+    if args.command == "login":
+        return _handle_login(args.action)
 
     try:
-        settings = Settings.from_env()
+        settings = Settings.from_env(provider_override=provider_override)
     except SettingsError as exc:
         print(f"maxse: configuration error: {exc}", file=sys.stderr)
         return 2
@@ -76,38 +215,425 @@ def main(argv: Sequence[str] | None = None) -> int:
     if current_os() is OSName.OTHER:
         logger.warning("Maxse is built for macOS and Windows. This system is not supported yet.")
 
+    if args.command == "run" and not args.task.strip():
+        print("maxse: the task must not be empty", file=sys.stderr)
+        return 2
+
+    extra_roots = [Path(p) for p in args.allow]
+    desktop = _desktop_from_env()
+    browser = BrowserSession()
+    google = GoogleSession.from_env()
+    outlook = OutlookSession.from_env()
+    registry, guard = build_tools(extra_roots, desktop, browser, google, outlook)
+
+    if args.command == "menubar":
+        return _run_menubar(settings, desktop, browser, google, registry, dry_run=dry_run)
+    if args.command == "tray":
+        return _run_tray(settings, desktop, browser, google, registry, dry_run=dry_run)
+
+    try:
+        provider = build_provider(
+            settings,
+            confirm_pull=_confirm_pull,
+            ask_secret=_ask_secret,
+        )
+    except ProviderError as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+        return 3
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        return 130
+
     try:
         if args.command == "run":
-            return _run_task(args.task, dry_run=dry_run)
-        return _chat(dry_run=dry_run)
+            return _run_single_task(
+                args.task,
+                settings=settings,
+                provider=provider,
+                registry=registry,
+                browser=browser,
+                dry_run=dry_run,
+            )
+        if args.command == "gui":
+            return _run_gui(
+                settings=settings,
+                provider=provider,
+                registry=registry,
+                desktop=desktop,
+                browser=browser,
+                google=google,
+                dry_run=dry_run,
+            )
+        return _chat(
+            settings=settings,
+            provider=provider,
+            registry=registry,
+            guard=guard,
+            desktop=desktop,
+            browser=browser,
+            google=google,
+            outlook=outlook,
+            dry_run=dry_run,
+        )
     except KeyboardInterrupt:
         print(file=sys.stderr)
         return 130
 
 
-def _run_task(task: str, *, dry_run: bool) -> int:
-    if not task.strip():
-        print("maxse: the task must not be empty", file=sys.stderr)
-        return 2
+def _run_single_task(
+    task: str,
+    *,
+    settings: Settings,
+    provider: Provider,
+    registry: ToolRegistry,
+    browser: BrowserSession,
+    dry_run: bool,
+) -> int:
     logger.info("task received: %s", UserContent(task))
     if dry_run:
         print(DRY_RUN_NOTE)
-    print(NOT_BUILT_YET)
-    return 0
+
+    history: list[Message] = []
+    sink = ConsoleSink()
+    gate = ConsoleGate()
+    cancel = CancelToken()
+    try:
+        result: TaskResult = run_task(
+            task,
+            history=history,
+            provider=provider,
+            registry=registry,
+            gate=gate,
+            sink=sink,
+            cancel=cancel,
+            step_limit=settings.step_limit,
+            dry_run=dry_run,
+        )
+        sink.finish()
+        if result.stopped == "cancelled":
+            return 130
+        if result.stopped == "step_limit":
+            print("[stopped: reached step limit]")
+        return 0
+    except ProviderError as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+        return 3
+    finally:
+        browser.close()
 
 
-def _chat(*, dry_run: bool) -> int:
+def _chat(
+    *,
+    settings: Settings,
+    provider: Provider,
+    registry: ToolRegistry,
+    guard: Guard,
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    outlook: OutlookSession,
+    dry_run: bool,
+) -> int:
     print("Maxse chat. Type a message and press Enter. Press Ctrl+D to quit.")
     if dry_run:
         print(DRY_RUN_NOTE)
+
+    history: list[Message] = []
+    gate = ConsoleGate()
+
     while True:
         try:
-            message = input("maxse> ")
+            line = input("maxse> ")
         except EOFError:
             print()
             return 0
-        if not message.strip():
+
+        text = line.strip()
+        if not text:
             continue
-        logger.info("chat message received: %s", UserContent(message))
-        print(f"you said: {message}")
-        print(NOT_BUILT_YET)
+
+        if text.startswith("/"):
+            _handle_chat_command(
+                text,
+                guard=guard,
+                desktop=desktop,
+                google=google,
+                outlook=outlook,
+            )
+            continue
+
+        logger.info("chat message received: %s", UserContent(text))
+        sink = ConsoleSink()
+        snapshot = len(history)
+
+        def _exec_task(
+            cancel: CancelToken,
+            *,
+            msg: str = text,
+            task_sink: ConsoleSink = sink,
+        ) -> TaskResult:
+            return run_task(
+                msg,
+                history=history,
+                provider=provider,
+                registry=registry,
+                gate=gate,
+                sink=task_sink,
+                cancel=cancel,
+                step_limit=settings.step_limit,
+                dry_run=dry_run,
+            )
+
+        try:
+            result: TaskResult = _run_with_sigint_cancel(_exec_task)
+            sink.finish()
+            if result.stopped == "cancelled":
+                print("Task cancelled.")
+            elif result.stopped == "step_limit":
+                print("[stopped: reached step limit]")
+        except KeyboardInterrupt:
+            del history[snapshot:]
+            print("\nTask cancelled.")
+        except ProviderError as exc:
+            del history[snapshot:]
+            print(f"maxse: {exc}", file=sys.stderr)
+        finally:
+            browser.close()
+
+
+def _handle_chat_command(
+    command: str,
+    *,
+    guard: Guard,
+    desktop: DesktopControl,
+    google: GoogleSession,
+    outlook: OutlookSession,
+) -> None:
+    if command.startswith("/allow "):
+        folder = command[len("/allow ") :].strip()
+        if not folder:
+            print("Usage: /allow FOLDER")
+            return
+        added = guard.allow(folder)
+        print(f"Allowed for this session: {added}")
+        return
+
+    if command == "/desktop on":
+        desktop.enabled = True
+        print("Desktop control is on for this session.")
+        return
+
+    if command == "/desktop off":
+        desktop.enabled = False
+        print("Desktop control is off.")
+        return
+
+    if command == "/google signin":
+        _sign_in_connector("Google", google.sign_in)
+        return
+
+    if command == "/google signout":
+        google.sign_out()
+        print("Signed out of Google.")
+        return
+
+    if command == "/outlook signin":
+        _sign_in_connector("Outlook", outlook.sign_in)
+        return
+
+    if command == "/outlook signout":
+        outlook.sign_out()
+        print("Signed out of Outlook.")
+        return
+
+    print(f"Unknown command: {command}")
+
+
+def _sign_in_connector(
+    label: str,
+    sign_in_fn: Callable[[Callable[[str], Any], CancelToken | None], None],
+) -> None:
+    def _do(cancel: CancelToken) -> None:
+        sign_in_fn(webbrowser.open, cancel)
+
+    try:
+        _run_with_sigint_cancel(_do)
+        print(f"Signed in to {label}.")
+    except (Cancelled, KeyboardInterrupt):
+        print(f"{label} sign-in cancelled.")
+    except (GoogleError, OutlookError, OAuthError) as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+
+
+def _run_gui(
+    *,
+    settings: Settings,
+    provider: Provider,
+    registry: ToolRegistry,
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    dry_run: bool,
+) -> int:
+    app = WebApp(
+        settings=settings,
+        provider=provider,
+        registry=registry,
+        desktop=desktop,
+        google=google,
+        browser=browser,
+        dry_run=dry_run,
+    )
+    server = WebServer(app)
+    url = server.start()
+    print(f"Maxse web interface: {url}", flush=True)
+    webbrowser.open(url)
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        return 130
+    finally:
+        server.close()
+
+
+def _handle_login(action: str) -> int:
+    os_name = current_os()
+    if os_name is OSName.MACOS:
+        if action == "on":
+            path = set_launch_agent(True)
+            print(f"Start at login enabled ({path}).")
+        elif action == "off":
+            set_launch_agent(False)
+            print("Start at login disabled.")
+        else:
+            print("on" if launch_agent_enabled() else "off")
+        return 0
+
+    if os_name is OSName.WINDOWS:
+        if action == "on":
+            win_set_login(True)
+            print("Start at login enabled.")
+        elif action == "off":
+            win_set_login(False)
+            print("Start at login disabled.")
+        else:
+            print("on" if win_login_enabled() else "off")
+        return 0
+
+    print("starting at login is only available on macOS and Windows", file=sys.stderr)
+    return 2
+
+
+def _make_app_controller(
+    settings: Settings,
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    registry: ToolRegistry,
+    *,
+    dry_run: bool,
+    is_macos: bool,
+) -> tuple[AppController, Callable[[], None]]:
+    server_holder: list[WebServer] = []
+    app_holder: list[WebApp] = []
+
+    def _ensure_server() -> WebServer:
+        if server_holder:
+            return server_holder[0]
+        provider = build_provider(settings, confirm_pull=_confirm_pull, ask_secret=_ask_secret)
+        web_app = WebApp(
+            settings=settings,
+            provider=provider,
+            registry=registry,
+            desktop=desktop,
+            google=google,
+            browser=browser,
+            dry_run=dry_run,
+        )
+        srv = WebServer(web_app)
+        srv.start()
+        app_holder.append(web_app)
+        server_holder.append(srv)
+        return srv
+
+    def _on_open() -> None:
+        srv = _ensure_server()
+        webbrowser.open(srv.url)
+
+    def _on_stop() -> None:
+        if app_holder:
+            app_holder[0].stop()
+
+    def _cleanup() -> None:
+        if server_holder:
+            server_holder[0].close()
+
+    def _set_login(enabled: bool) -> None:
+        if is_macos:
+            set_launch_agent(enabled)
+        else:
+            win_set_login(enabled)
+
+    controller = AppController(
+        on_open=_on_open,
+        on_stop=_on_stop,
+        login_status=launch_agent_enabled if is_macos else win_login_enabled,
+        set_login=_set_login,
+        on_quit=_cleanup,
+    )
+    return controller, _cleanup
+
+
+def _run_menubar(
+    settings: Settings,
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    registry: ToolRegistry,
+    *,
+    dry_run: bool,
+) -> int:
+    if current_os() is not OSName.MACOS:
+        print("the menu bar app is for macOS", file=sys.stderr)
+        return 1
+    controller, cleanup = _make_app_controller(
+        settings, desktop, browser, google, registry, dry_run=dry_run, is_macos=True
+    )
+    try:
+        return run_menubar(controller)
+    except SystemActionError as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        cleanup()
+
+
+def _run_tray(
+    settings: Settings,
+    desktop: DesktopControl,
+    browser: BrowserSession,
+    google: GoogleSession,
+    registry: ToolRegistry,
+    *,
+    dry_run: bool,
+) -> int:
+    if current_os() is not OSName.WINDOWS:
+        print("the tray app is for Windows", file=sys.stderr)
+        return 1
+    try:
+        hotkeys = hotkeys_from_env()
+    except ValueError as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+        return 1
+    controller, cleanup = _make_app_controller(
+        settings, desktop, browser, google, registry, dry_run=dry_run, is_macos=False
+    )
+    try:
+        return run_tray(controller, hotkeys=hotkeys)
+    except SystemActionError as exc:
+        print(f"maxse: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        cleanup()

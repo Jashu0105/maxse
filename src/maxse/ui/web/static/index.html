@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maxse</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Maxse</h1>
+        <span id="model-badge" class="badge">Loading...</span>
+        <span id="model-name" class="meta"></span>
+      </div>
+      <div class="controls">
+        <div class="google-box">
+          <span id="google-status" class="meta">Google: checking...</span>
+          <button id="google-signin-btn" type="button" class="btn btn-secondary">Sign in to Google</button>
+          <button id="google-cancel-btn" type="button" class="btn btn-secondary" hidden>Cancel</button>
+          <button id="google-signout-btn" type="button" class="btn btn-secondary" hidden>Sign out</button>
+        </div>
+        <label class="toggle">
+          <input id="desktop-checkbox" type="checkbox">
+          <span>Desktop control</span>
+        </label>
+        <button id="new-chat-btn" type="button" class="btn btn-secondary">New chat</button>
+        <button id="stop-btn" type="button" class="btn btn-danger" disabled>Stop</button>
+      </div>
+    </header>
+
+    <main id="transcript" class="transcript" aria-live="polite"></main>
+
+    <div id="approvals" class="approvals"></div>
+
+    <form id="task-form" class="composer">
+      <textarea id="task-input" rows="2" placeholder="Ask Maxse to do something on your computer..."></textarea>
+      <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+    </form>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

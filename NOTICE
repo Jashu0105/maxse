@@ -1,9 +1,6 @@
 Maxse
 Copyright 2026 Maxse contributors
 
-Maxse uses the architecture of OpenJarvis as a reference:
-https://github.com/open-jarvis/OpenJarvis
-OpenJarvis is licensed under the Apache License, Version 2.0.
-
-Phase 1 copies no OpenJarvis source code. Any later phase that adopts
-OpenJarvis code will add the original copyright notices to this file.
+Architecture reference: OpenJarvis (https://github.com/open-jarvis/OpenJarvis),
+licensed under the Apache License, Version 2.0.
+No OpenJarvis source code is copied into Maxse.

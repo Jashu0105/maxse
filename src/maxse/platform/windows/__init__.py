@@ -1,1 +1,55 @@
-"""Placeholder for a later phase (platform.windows)."""
+"""Windows platform backend."""
+
+from maxse.platform.windows.app import (
+    MOD_ALT,
+    MOD_CONTROL,
+    MOD_NOREPEAT,
+    MOD_SHIFT,
+    MOD_WIN,
+    RUN_KEY_PATH,
+    RUN_VALUE_NAME,
+    WM_HOTKEY,
+    HotkeyListener,
+    RegistryStore,
+    hotkey_win32,
+    login_enabled,
+    run_key_command,
+    run_tray,
+    set_login,
+)
+from maxse.platform.windows.system import WindowsSystem
+from maxse.platform.windows.trash import (
+    FO_DELETE,
+    FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION,
+    FOF_SILENT,
+    SHFILEOPSTRUCTW,
+    WindowsTrasher,
+    double_null_path,
+)
+
+__all__ = [
+    "FOF_ALLOWUNDO",
+    "FOF_NOCONFIRMATION",
+    "FOF_SILENT",
+    "FO_DELETE",
+    "HotkeyListener",
+    "MOD_ALT",
+    "MOD_CONTROL",
+    "MOD_NOREPEAT",
+    "MOD_SHIFT",
+    "MOD_WIN",
+    "RUN_KEY_PATH",
+    "RUN_VALUE_NAME",
+    "RegistryStore",
+    "SHFILEOPSTRUCTW",
+    "WM_HOTKEY",
+    "WindowsSystem",
+    "WindowsTrasher",
+    "double_null_path",
+    "hotkey_win32",
+    "login_enabled",
+    "run_key_command",
+    "run_tray",
+    "set_login",
+]
