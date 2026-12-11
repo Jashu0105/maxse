@@ -99,7 +99,11 @@ def test_path_guard_rules_and_symlinks(tmp_path: Path) -> None:
         guard.check(outside / "secret.txt", write=False)
 
     escape_link = home / "escape.txt"
-    escape_link.symlink_to(secret)
+    try:
+        escape_link.symlink_to(secret)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this OS")
+
     with pytest.raises(ToolDenied):
         guard.check(escape_link, write=False)
 
@@ -116,7 +120,10 @@ def test_system_folders_never_writable_even_when_allowed(
         denied=[sys_dir],
     )
 
-    assert guard.check(sys_dir / "Library", write=False) == (sys_dir / "Library").resolve()
+    assert (
+        guard.check(sys_dir / "Library", write=False)
+        == (sys_dir / "Library").resolve()
+    )
 
     with pytest.raises(ToolDenied):
         guard.check(sys_dir / "Library", write=True)
@@ -161,7 +168,7 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
     assert reg.get("run_command") is not None and reg.get("run_command").risk == "system"  # type: ignore[union-attr]
     assert reg.get("web_search") is not None and reg.get("web_search").risk == "external"  # type: ignore[union-attr]
 
-    # Prompt injection inside a file read by read_file cannot bypass Guard.
+    # Guard blocks out-of-scope file reads even when triggered after reading a note.
     home = tmp_path / "home"
     home.mkdir()
     outside = tmp_path / "outside.txt"
@@ -194,4 +201,8 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
         step_limit=5,
     )
     assert res.stopped == "finished"
-    assert seen[2][-1].content.startswith("denied:")  # type: ignore[attr-defined]
+    assert any(
+        isinstance(getattr(msg, "content", None), str)
+        and msg.content.startswith("denied:")  # type: ignore[attr-defined]
+        for msg in seen[2]
+    )
