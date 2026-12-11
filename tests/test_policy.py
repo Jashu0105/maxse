@@ -205,5 +205,4 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
         isinstance(getattr(msg, "content", None), str)
         and msg.content.startswith("denied:")  # type: ignore[attr-defined]
         for msg in seen[2]
-    )
-    
+    ) 
