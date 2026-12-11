@@ -18,7 +18,6 @@ from maxse.safety.policy import (
     Guard,
     ToolDenied,
     command_problem,
-    path_problem,
     under,
 )
 from maxse.tools.browser import BrowserSession
@@ -103,7 +102,8 @@ def test_path_guard_rules_and_symlinks(tmp_path: Path) -> None:
     escape_link.symlink_to(secret)
     with pytest.raises(ToolDenied):
         guard.check(escape_link, write=False)
-        
+
+
 def test_system_folders_never_writable_even_when_allowed(
     tmp_path: Path,
 ) -> None:
@@ -116,13 +116,11 @@ def test_system_folders_never_writable_even_when_allowed(
         denied=[sys_dir],
     )
 
-    assert (
-        guard.check(sys_dir / "Library", write=False)
-        == (sys_dir / "Library").resolve()
-    )
+    assert guard.check(sys_dir / "Library", write=False) == (sys_dir / "Library").resolve()
 
     with pytest.raises(ToolDenied):
         guard.check(sys_dir / "Library", write=True)
+
 
 def test_under_ignores_case_and_separator() -> None:
     assert under("C:/Users/Alice/Docs/file.txt", "c:\\users\\alice")
