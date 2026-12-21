@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Gated `click` and `type_text` registration on `desktop.enabled` via `ToolRegistry.unregister` and `sync_desktop_tools(registry, desktop)` across `build_tools`, chat `/desktop on|off`, and web `POST /api/desktop`, so models are not offered desktop tools and users are never prompted to approve them when desktop control is off (`DesktopControl.get_driver()` still refuses direct calls when disabled).
+
 ### Added
 - Optional `voice` extra (`faster-whisper>=1.0`, `sounddevice>=0.4`) with lazy imports and a clear install message when absent.
 - Local-first `src/maxse/voice/` module: in-memory push-to-talk recording (`record_until_enter`), lazy on-device transcription (`FasterWhisperTranscriber` with `MAXSE_VOICE_MODEL`, `MAXSE_VOICE_LANGUAGE`, and explicit download consent into `MAXSE_HOME`), and macOS-only spoken replies (`speak` / `SpeechPlayer` using `["say", text]` with `shell=False`).

@@ -9,7 +9,9 @@ from typing import Any
 
 import httpx
 
+from maxse.cli.main import build_tools
 from maxse.connectors.google import GoogleSession
+from maxse.connectors.outlook import OutlookSession
 from maxse.core.settings import Settings
 from maxse.models.base import (
     Event,
@@ -20,6 +22,7 @@ from maxse.models.base import (
     ToolCallRequest,
     ToolSpec,
 )
+from maxse.tools.browser import BrowserSession
 from maxse.tools.desktop import DesktopControl
 from maxse.tools.registry import ToolRegistry
 from maxse.ui.web.server import CSP_HEADER, STATIC_DIR, WebApp, WebServer
@@ -191,5 +194,59 @@ def test_web_task_approval_deny_stop_conflict_desktop_cloud_and_clear() -> None:
             cleared = _wait_for_event(client, "tok", "cleared", since=since)
             assert cleared["kind"] == "cleared"
             gate_unblock.set()
+    finally:
+        server.close()
+
+
+def test_web_desktop_toggle_syncs_registry_listing() -> None:
+    desktop = DesktopControl(enabled=False)
+    reg, _guard = build_tools(
+        [],
+        desktop,
+        BrowserSession(),
+        GoogleSession(),
+        OutlookSession(),
+    )
+    app = WebApp(
+        settings=Settings(),
+        provider=_DynamicMockProvider(lambda _m, _t: [TextDelta("ok")]),
+        registry=reg,
+        desktop=desktop,
+        google=GoogleSession(),
+        token="tok",
+    )
+    server = WebServer(app)
+    server.start()
+    headers = {"X-Maxse-Token": "tok"}
+    try:
+        with httpx.Client(base_url=server.base_url, headers=headers) as client:
+            initial = {spec.name for spec in reg.specs()}
+            assert "click" not in initial
+            assert "type_text" not in initial
+
+            r_on = client.post("/api/desktop", json={"enabled": True})
+            assert r_on.status_code == 200
+            assert r_on.json() == {"desktop": True}
+            assert app.desktop.enabled is True
+            enabled_names = {spec.name for spec in reg.specs()}
+            assert {"click", "type_text"}.issubset(enabled_names)
+
+            # Repeating the same state is idempotent.
+            r_on_again = client.post("/api/desktop", json={"enabled": True})
+            assert r_on_again.status_code == 200
+            assert {"click", "type_text"}.issubset({spec.name for spec in reg.specs()})
+
+            r_off = client.post("/api/desktop", json={"enabled": False})
+            assert r_off.status_code == 200
+            assert r_off.json() == {"desktop": False}
+            assert app.desktop.enabled is False
+            disabled_names = {spec.name for spec in reg.specs()}
+            assert "click" not in disabled_names
+            assert "type_text" not in disabled_names
+
+            r_off_again = client.post("/api/desktop", json={"enabled": False})
+            assert r_off_again.status_code == 200
+            assert "click" not in {spec.name for spec in reg.specs()}
+            assert "type_text" not in {spec.name for spec in reg.specs()}
     finally:
         server.close()

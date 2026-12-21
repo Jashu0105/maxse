@@ -41,7 +41,7 @@ from maxse.platform.windows.app import (
 from maxse.safety.approval import ConsoleGate
 from maxse.safety.policy import Guard
 from maxse.tools.browser import BrowserSession, browser_tools
-from maxse.tools.desktop import DesktopControl, desktop_tools
+from maxse.tools.desktop import DesktopControl, sync_desktop_tools
 from maxse.tools.documents import document_tools
 from maxse.tools.files import file_tools
 from maxse.tools.registry import ToolRegistry
@@ -161,7 +161,6 @@ def build_tools(
         document_tools(guard),
         shell_tools(guard),
         system_tools(),
-        desktop_tools(desktop),
         web_tools(),
         browser_tools(browser),
         google_tools(google),
@@ -169,6 +168,7 @@ def build_tools(
     ):
         for tool in pack:
             registry.register(tool)
+    sync_desktop_tools(registry, desktop)
     return registry, guard
 
 
@@ -432,6 +432,7 @@ def _chat(
             if text.startswith("/"):
                 voice_prompt, speak_enabled = _handle_chat_command(
                     text,
+                    registry=registry,
                     guard=guard,
                     desktop=desktop,
                     google=google,
@@ -496,6 +497,7 @@ def _chat(
 def _handle_chat_command(
     command: str,
     *,
+    registry: ToolRegistry,
     guard: Guard,
     desktop: DesktopControl,
     google: GoogleSession,
@@ -534,11 +536,13 @@ def _handle_chat_command(
 
     if command == "/desktop on":
         desktop.enabled = True
+        sync_desktop_tools(registry, desktop)
         print("Desktop control is on for this session.")
         return None, speak_enabled
 
     if command == "/desktop off":
         desktop.enabled = False
+        sync_desktop_tools(registry, desktop)
         print("Desktop control is off.")
         return None, speak_enabled
 
