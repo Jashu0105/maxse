@@ -40,6 +40,10 @@ app = [
     "pystray>=0.19; sys_platform == 'win32'",
     "pillow>=10.0; sys_platform == 'win32'",
 ]
+voice = [
+    "faster-whisper>=1.0",
+    "sounddevice>=0.4",
+]
 
 [project.scripts]
 maxse = "maxse.cli.main:main"
@@ -89,5 +93,9 @@ module = [
     "pystray.*",
     "PIL",
     "PIL.*",
+    "faster_whisper",
+    "faster_whisper.*",
+    "sounddevice",
+    "sounddevice.*",
 ]
 ignore_missing_imports = true
