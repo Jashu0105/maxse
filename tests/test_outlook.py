@@ -84,7 +84,7 @@ def test_outlook_tools_and_403_message() -> None:
                     ]
                 },
             )
-        if path.endswith("/messages/m1"):
+        if path.endswith("/messages/m1") or path.endswith("/messages/AAMkAGI2AAA="):
             return httpx.Response(
                 200,
                 json={"body": {"contentType": "html", "content": "<p>Hello <b>Outlook</b></p>"}},
@@ -143,11 +143,23 @@ def test_outlook_tools_and_403_message() -> None:
     read_out = reg.run(reg.get("outlook_read"), {"message_id": "m1"}, CancelToken())  # type: ignore[arg-type]
     assert read_out == "Hello Outlook"
 
-    assert "invalid message_id" in reg.run(
+    calls_before = len(seen_headers)
+    padded_out = reg.run(
         reg.get("outlook_read"),  # type: ignore[arg-type]
-        {"message_id": "../bad"},
+        {"message_id": "AAMkAGI2AAA="},
         CancelToken(),
     )
+    assert padded_out == "Hello Outlook"
+    assert len(seen_headers) == calls_before + 1
+
+    calls_before_invalid = len(seen_headers)
+    for bad_id in ("../x", "a/b", "a!b"):
+        assert "invalid message_id" in reg.run(
+            reg.get("outlook_read"),  # type: ignore[arg-type]
+            {"message_id": bad_id},
+            CancelToken(),
+        )
+    assert len(seen_headers) == calls_before_invalid
     assert "docs/outlook-setup.md" in reg.run(
         reg.get("outlook_read"),  # type: ignore[arg-type]
         {"message_id": "forbidden"},

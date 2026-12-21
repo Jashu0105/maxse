@@ -2,7 +2,7 @@
 
 Maxse is a local-first personal AI assistant for macOS (primary) and Windows 11 (native, no WSL). It runs on your own machine and stores no user data on disk. Prompts, responses, conversation history, file contents, clipboard contents, API keys, OAuth tokens, and task results stay in memory only and disappear when Maxse exits.
 
-## Status: 0.2.0
+## Status: 0.2.1
 
 **Works now:**
 - Stateless in-memory agent loop with streaming text, cooperative cancellation, step limits, and `--dry-run` planning
@@ -35,6 +35,22 @@ Maxse is a local-first personal AI assistant for macOS (primary) and Windows 11 
 - **Standalone installers:** build with [packaging/macos/build_app.sh](packaging/macos/build_app.sh) (`dist/Maxse.dmg`) or [packaging/windows/build_app.ps1](packaging/windows/build_app.ps1) (`dist/MaxseSetup.exe`).
 
 Setup guides: [docs/macos-permissions.md](docs/macos-permissions.md), [docs/google-setup.md](docs/google-setup.md), [docs/outlook-setup.md](docs/outlook-setup.md).
+
+## Uninstall
+
+- **macOS / Linux (`install.sh`):**
+  ```bash
+  maxse login off   # removes ~/Library/LaunchAgents/com.maxse.agent.plist on macOS
+  rm -rf "${MAXSE_HOME:-$HOME/.local/share/maxse}" "${MAXSE_BIN:-$HOME/.local/bin}/maxse"
+  ```
+  If you installed `Maxse.app` from `Maxse.dmg`, move `Maxse.app` from Applications to the Trash after turning launch-at-login off.
+- **Windows 11 (`install.ps1`):**
+  ```powershell
+  & "$env:LOCALAPPDATA\Maxse\venv\Scripts\maxse.exe" login off
+  Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "Maxse")
+  Remove-Item -Force (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Maxse.lnk")
+  ```
+  If you set `$env:MAXSE_HOME` during installation, remove that folder instead of `$env:LOCALAPPDATA\Maxse`. If you installed via `MaxseSetup.exe`, run **Uninstall Maxse** from the Start Menu or Windows Settings.
 
 ## Try it (developers)
 
@@ -75,7 +91,7 @@ By default Maxse connects to local **Ollama** at `http://127.0.0.1:11434` using 
 - `maxse login on|off|status` — turn launch-at-login on, off, or check status.
 - Shared flags (accepted before or after subcommands): `--verbose`, `--dry-run`, `--provider {ollama,anthropic,openai-compatible}`.
 - Session folder allowance (before subcommand, repeatable): `--allow PATH`.
-- `maxse --version` — print `maxse 0.2.0`.
+- `maxse --version` — print `maxse 0.2.1`.
 
 ## Settings
 

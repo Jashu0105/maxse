@@ -120,10 +120,7 @@ def test_system_folders_never_writable_even_when_allowed(
         denied=[sys_dir],
     )
 
-    assert (
-        guard.check(sys_dir / "Library", write=False)
-        == (sys_dir / "Library").resolve()
-    )
+    assert guard.check(sys_dir / "Library", write=False) == (sys_dir / "Library").resolve()
 
     with pytest.raises(ToolDenied):
         guard.check(sys_dir / "Library", write=True)
@@ -202,7 +199,6 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
     )
     assert res.stopped == "finished"
     assert any(
-        isinstance(getattr(msg, "content", None), str)
-        and msg.content.startswith("denied:")  # type: ignore[attr-defined]
+        isinstance(getattr(msg, "content", None), str) and msg.content.startswith("denied:")  # type: ignore[attr-defined]
         for msg in seen[2]
-    ) 
+    )

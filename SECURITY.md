@@ -22,7 +22,7 @@ Please do not open a public issue for a security vulnerability. Use GitHub's pri
 - **Kill switch:** `CancelToken` propagates cancellation from Ctrl+C or the GUI **Stop** button, denying pending approvals, killing active shell process trees, and rolling back history entries added by the cancelled task.
 - **Credentials:** API keys (`ANTHROPIC_API_KEY`, `MAXSE_OPENAI_API_KEY`) and OAuth access tokens live only in memory, are hidden from `repr()`, and are never returned in web API events or status responses.
 - **Network:** Web fetches enforce `http`/`https` schemes and check `robots.txt` before downloading. Ephemeral Playwright browser sessions start a clean context per task with no persistent profile or cookies.
-- **Google and Outlook connectors:** Loopback OAuth redirects bind only to `127.0.0.1` with PKCE (`S256`) and constant-time `state` verification. Message IDs are validated (`[A-Za-z0-9_-]+`) to prevent URL path injection, and email recipients/subjects reject header line breaks (`\r`, `\n`).
+- **Google and Outlook connectors:** Loopback OAuth redirects bind only to `127.0.0.1` with PKCE (`S256`) and constant-time `state` verification. Message IDs are validated (`[A-Za-z0-9_-]+` for Gmail; `[A-Za-z0-9_=-]+` for Outlook) to prevent URL path injection, and email recipients/subjects reject header line breaks (`\r`, `\n`).
 
 ## What Maxse cannot protect against
 

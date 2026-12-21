@@ -115,6 +115,12 @@ jobs:
           MAXSE_HOME="${RUNNER_TEMP}/maxse-home" MAXSE_BIN="${RUNNER_TEMP}/maxse-bin" bash install.sh
           "${RUNNER_TEMP}/maxse-bin/maxse" --version
 
+      - name: Parse install.ps1 with PowerShell parser
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $e=$null; [System.Management.Automation.Language.Parser]::ParseFile('install.ps1',[ref]$null,[ref]$e) | Out-Null; if ($e) { $e | ForEach-Object Message; exit 1 }
+
       - name: Test install.ps1 on Windows
         if: runner.os == 'Windows'
         shell: pwsh

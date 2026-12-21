@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+### Fixed
+- Fixed `Find-Python311` in `install.ps1` to return `,@("python")` as a single-item array, added `$LASTEXITCODE` checks after every native command, and added a `windows-latest` PowerShell parser CI check.
+- Updated Outlook message ID validation in `src/maxse/connectors/outlook.py` (`[A-Za-z0-9_=-]+`) to accept real Microsoft Graph IDs ending in `=` while rejecting `../x`, `a/b`, and `a!b` before any network call.
+- Fixed the `[0.1.0]` link in `CHANGELOG.md` to point to commit `29ea264` instead of a non-existent `v0.1.0` tag.
+
+### Changed
+- Disclosed all files written outside Maxse's folders (`install.sh` launcher, `install.ps1` Start Menu shortcut, and opt-in login items) in `AGENTS.md` and `PRIVACY.md`, printed the launcher path and removal command in `install.sh`, and added an Uninstall section to `README.md`.
+- Built the web tool `User-Agent` header dynamically from `maxse.__version__` in `src/maxse/tools/web.py`, and updated `PRIVACY.md` and `SECURITY.md` to match.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -27,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native macOS menu bar (`rumps` + LaunchAgent login item) and Windows system tray (`pystray` + Win32 global hotkeys + Run key login item).
 - User installers (`install.sh`, `install.ps1`), PyInstaller + DMG / Inno Setup packaging, privacy test suite, and security documentation.
 
-[Unreleased]: https://github.com/Jashu0105/maxse/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/Jashu0105/maxse/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/Jashu0105/maxse/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Jashu0105/maxse/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Jashu0105/maxse/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Jashu0105/maxse/compare/29ea264...v0.2.0
+[0.1.0]: https://github.com/Jashu0105/maxse/tree/29ea264

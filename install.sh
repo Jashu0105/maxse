@@ -36,6 +36,8 @@ EOF
 chmod +x "$BIN_DIR/maxse"
 
 "$BIN_DIR/maxse" --version
+echo "Installed launcher: $BIN_DIR/maxse"
+echo "To remove Maxse, delete '$HOME_DIR' and '$BIN_DIR/maxse'."
 
 case ":${PATH}:" in
   *":${BIN_DIR}:"*)
