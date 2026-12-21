@@ -87,3 +87,32 @@ def test_word_and_excel_documents(tmp_path: Path) -> None:
     assert "[sheet Budget]" in out
     assert "Item\tCost" in out
     assert "Hosting\t42" in out
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/report.pdf",
+        "https://www.meta.ai/",
+        "HTTPS://example.com/doc.txt",
+        "  https://example.com/spaced.md  ",
+        "ftp://example.com/data.csv",
+        "file:///etc/passwd",
+    ],
+)
+def test_read_document_rejects_urls(tmp_path: Path, url: str) -> None:
+    _home, _out, reg = _setup(tmp_path)
+    tool = reg.get("read_document")
+    assert tool is not None
+
+    out = reg.run(tool, {"path": url}, CancelToken())
+    assert "local file paths, not URLs" in out
+
+
+def test_read_document_does_not_treat_windows_drive_as_url(tmp_path: Path) -> None:
+    _home, _out, reg = _setup(tmp_path)
+    tool = reg.get("read_document")
+    assert tool is not None
+
+    out = reg.run(tool, {"path": r"C:\Users\Alice\note.txt"}, CancelToken())
+    assert "not URLs" not in out

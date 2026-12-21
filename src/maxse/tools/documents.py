@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,6 +25,10 @@ _MISSING_DOCS_MSG = (
 _MISSING_TESSERACT_MSG = (
     "reading text in images needs the tesseract program. Install it "
     "(macOS: brew install tesseract; Windows: the UB Mannheim installer), then try again."
+)
+_URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_URL_NOT_ALLOWED_MSG = (
+    "read_document only accepts local file paths, not URLs (use fetch_page for web pages)"
 )
 
 
@@ -96,7 +101,10 @@ def document_tools(guard: Guard) -> list[Tool]:
     """Create the read_document tool bound to guard."""
 
     def read_document(args: dict[str, Any], _cancel: CancelToken) -> str:
-        path = guard.check(str(args["path"]), write=False)
+        raw_path = str(args["path"])
+        if _URL_SCHEME_RE.match(raw_path.strip()):
+            return f"error: {_URL_NOT_ALLOWED_MSG}"
+        path = guard.check(raw_path, write=False)
         if not path.exists() or not path.is_file():
             return "error: that file does not exist"
 
@@ -117,8 +125,8 @@ def document_tools(guard: Guard) -> list[Tool]:
         Tool(
             name="read_document",
             description=(
-                "Read text from a document (.txt, .md, .csv, .tsv, .json, .log, "
-                ".pdf, .docx, .xlsx, .xlsm, or image)."
+                "Read text from a local document file (.txt, .md, .csv, .tsv, .json, .log, "
+                ".pdf, .docx, .xlsx, .xlsm, or image). Local file paths only, not URLs."
             ),
             parameters={
                 "type": "object",

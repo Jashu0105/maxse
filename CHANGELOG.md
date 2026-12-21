@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Gated `click` and `type_text` registration on `desktop.enabled` via `ToolRegistry.unregister` and `sync_desktop_tools(registry, desktop)` across `build_tools`, chat `/desktop on|off`, and web `POST /api/desktop`, so models are not offered desktop tools and users are never prompted to approve them when desktop control is off (`DesktopControl.get_driver()` still refuses direct calls when disabled).
+- Clarified `SYSTEM_PROMPT` to identify Maxse, document `/voice` and `/speak on|off`, forbid opening Google Assistant or inventing external URLs for voice requests, and avoid calling `gmail_search`, `read_document`, or `open_target` for identity/chat questions.
+- Rejected URL-scheme inputs in `read_document` before `guard.check`, returning a clear message that only local file paths are accepted.
+- Updated `install.sh` and `packaging/macos/build_app.sh` to support `--with-voice`, `--with-desktop`, `--with-browser`, and `--all` (running `playwright install chromium` when browser support is requested), prefer Python 3.12 (including Homebrew paths) over Python 3.14+, and recreate `$HOME_DIR/venv` when the existing venv Python version differs.
 
 ### Added
 - Optional `voice` extra (`faster-whisper>=1.0`, `sounddevice>=0.4`) with lazy imports and a clear install message when absent.
