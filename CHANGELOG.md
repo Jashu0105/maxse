@@ -43,4 +43,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [Unreleased]: https://github.com/Jashu0105/maxse/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/Jashu0105/maxse/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Jashu0105/maxse/compare/29ea264...v0.2.0
-[0.1.0]: https://github.com/Jashu0105/maxse/tree/29ea264
