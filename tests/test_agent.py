@@ -249,3 +249,15 @@ def test_bad_arguments_and_unknown_tools_return_error_text_to_model() -> None:
     obs = [m.content for m in seen[1] if m.role == "tool"]
     assert obs[0] == "error: there is no tool named 'ghost'"
     assert obs[1] == "error: missing required argument: text"
+
+
+def test_system_prompt_identifies_maxse_and_guides_voice_and_identity() -> None:
+    assert "Maxse" in SYSTEM_PROMPT
+    assert "local-first" in SYSTEM_PROMPT
+    assert "/voice" in SYSTEM_PROMPT
+    assert "/speak on" in SYSTEM_PROMPT
+    assert "/speak off" in SYSTEM_PROMPT
+    assert "gmail_search" in SYSTEM_PROMPT
+    assert "read_document" in SYSTEM_PROMPT
+    assert "open_target" in SYSTEM_PROMPT
+    assert "Google Assistant" in SYSTEM_PROMPT
