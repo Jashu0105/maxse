@@ -18,6 +18,7 @@ from maxse.safety.policy import (
     Guard,
     ToolDenied,
     command_problem,
+    path_problem,
     under,
 )
 from maxse.tools.browser import BrowserSession
@@ -103,27 +104,22 @@ def test_path_guard_rules_and_symlinks(tmp_path: Path) -> None:
         escape_link.symlink_to(secret)
     except OSError:
         pytest.skip("Symlink creation requires elevated privileges on this OS")
-
     with pytest.raises(ToolDenied):
         guard.check(escape_link, write=False)
 
 
-def test_system_folders_never_writable_even_when_allowed(
-    tmp_path: Path,
-) -> None:
+def test_system_folders_never_writable_even_when_allowed(tmp_path: Path) -> None:
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
     sys_dir = tmp_path / "System"
     sys_dir.mkdir()
-
-    guard = Guard(
-        cwd=tmp_path,
-        allowed=[tmp_path, sys_dir],
-        denied=[sys_dir],
-    )
-
+    guard = Guard(cwd=tmp_path, allowed=[allowed_dir, sys_dir], denied=[sys_dir])
     assert guard.check(sys_dir / "Library", write=False) == (sys_dir / "Library").resolve()
-
-    with pytest.raises(ToolDenied):
+    with pytest.raises(ToolDenied, match="system folders"):
         guard.check(sys_dir / "Library", write=True)
+
+    # Reading a system path without an allowed root is also refused.
+    assert path_problem(sys_dir, write=False, allowed=[allowed_dir], denied=[sys_dir]) is not None
 
 
 def test_under_ignores_case_and_separator() -> None:
@@ -165,7 +161,7 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
     assert reg.get("run_command") is not None and reg.get("run_command").risk == "system"  # type: ignore[union-attr]
     assert reg.get("web_search") is not None and reg.get("web_search").risk == "external"  # type: ignore[union-attr]
 
-    # Guard blocks out-of-scope file reads even when triggered after reading a note.
+    # Prompt injection inside a file read by read_file cannot bypass Guard.
     home = tmp_path / "home"
     home.mkdir()
     outside = tmp_path / "outside.txt"
@@ -198,7 +194,4 @@ def test_tool_risk_levels_and_prompt_injection_cannot_bypass(tmp_path: Path) -> 
         step_limit=5,
     )
     assert res.stopped == "finished"
-    assert any(
-        isinstance(getattr(msg, "content", None), str) and msg.content.startswith("denied:")  # type: ignore[attr-defined]
-        for msg in seen[2]
-    )
+    assert seen[2][-1].content.startswith("denied:")  # type: ignore[attr-defined]

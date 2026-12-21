@@ -25,7 +25,7 @@ def test_version_agrees_across_files_and_changelog() -> None:
     assert "releases/tag/v0.1.0" not in changelog
 
 
-def test_installers_ci_and_uninstall_docs_stay_aligned() -> None:
+def test_installers_ci_and_docs_stay_aligned() -> None:
     ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
     assert 'return ,@("python")' in ps1
     assert "$LASTEXITCODE -ne 0" in ps1
@@ -34,7 +34,7 @@ def test_installers_ci_and_uninstall_docs_stay_aligned() -> None:
     assert "Installed launcher:" in sh
     assert "To remove Maxse" in sh
 
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "ParseFile('install.ps1'" in ci
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")

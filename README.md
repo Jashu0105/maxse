@@ -38,19 +38,19 @@ Setup guides: [docs/macos-permissions.md](docs/macos-permissions.md), [docs/goog
 
 ## Uninstall
 
-- **macOS / Linux (`install.sh`):**
+- **macOS and Linux (`install.sh`):**
   ```bash
   maxse login off   # removes ~/Library/LaunchAgents/com.maxse.agent.plist on macOS
   rm -rf "${MAXSE_HOME:-$HOME/.local/share/maxse}" "${MAXSE_BIN:-$HOME/.local/bin}/maxse"
   ```
   If you installed `Maxse.app` from `Maxse.dmg`, move `Maxse.app` from Applications to the Trash after turning launch-at-login off.
-- **Windows 11 (`install.ps1`):**
+- **Windows (`install.ps1`):**
   ```powershell
   & "$env:LOCALAPPDATA\Maxse\venv\Scripts\maxse.exe" login off
   Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "Maxse")
   Remove-Item -Force (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Maxse.lnk")
   ```
-  If you set `$env:MAXSE_HOME` during installation, remove that folder instead of `$env:LOCALAPPDATA\Maxse`. If you installed via `MaxseSetup.exe`, run **Uninstall Maxse** from the Start Menu or Windows Settings.
+  If you set `$env:MAXSE_HOME` during installation, delete that folder instead of `$env:LOCALAPPDATA\Maxse`. If you installed via `MaxseSetup.exe`, use **Uninstall Maxse** from the Start Menu or Windows Settings.
 
 ## Try it (developers)
 

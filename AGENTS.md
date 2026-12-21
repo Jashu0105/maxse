@@ -13,7 +13,7 @@ These rules apply to every change in this repository. Read them before writing c
 - The only items written outside Maxse's own folders are:
   * `install.sh` writes a launcher script at `$MAXSE_BIN/maxse` (default `~/.local/bin/maxse`).
   * `install.ps1` writes the Start Menu shortcut `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`.
-  * The login item (only when turned on; turning it off removes what was written).
+  * The login item, only when the user turns it on (turning it off removes what was written).
 
 ## Deletion
 

@@ -10,9 +10,9 @@ Nothing. Prompts, responses, conversation history, file contents, screenshots, c
 
 Maxse itself writes nothing outside its own install folder unless you opt into launch-at-login. The full list of items written outside Maxse's own folders is:
 
-- **`install.sh` (macOS / Linux):** writes a launcher script at `$MAXSE_BIN/maxse` (default `~/.local/bin/maxse`).
-- **`install.ps1` (Windows):** writes the Start Menu shortcut `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`.
-- **Login item (only when turned on):** via `maxse login on` or the menu/tray **Start at login** item. Turning it off removes what was written:
+- **`install.sh`:** writes a launcher script at `$MAXSE_BIN/maxse` (default `~/.local/bin/maxse`).
+- **`install.ps1`:** writes the Start Menu shortcut `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`.
+- **The login item, only when the user turns it on** (`maxse login on` or the menu/tray **Start at login** item; turning it off removes what was written):
   - **macOS:** `~/Library/LaunchAgents/com.maxse.agent.plist`
   - **Windows:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Maxse`
 
