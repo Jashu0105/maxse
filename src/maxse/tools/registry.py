@@ -64,6 +64,11 @@ class ToolRegistry:
         Draft202012Validator.check_schema(tool.parameters)
         self._tools[tool.name] = tool
 
+    def unregister(self, name: str) -> None:
+        if name not in self._tools:
+            raise ValueError(f"Tool not registered: {name!r}")
+        del self._tools[name]
+
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 

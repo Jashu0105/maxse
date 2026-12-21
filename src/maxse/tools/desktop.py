@@ -9,7 +9,7 @@ from typing import Any
 from maxse.core.cancel import CancelToken
 from maxse.platform.common.system import SystemActionError
 from maxse.safety.policy import ToolDenied
-from maxse.tools.registry import Tool
+from maxse.tools.registry import Tool, ToolRegistry
 from maxse.tools.system import as_handler
 
 DISABLED_MESSAGE = (
@@ -84,3 +84,16 @@ def desktop_tools(control: DesktopControl) -> list[Tool]:
             handler=as_handler(type_text),
         ),
     ]
+
+
+def sync_desktop_tools(registry: ToolRegistry, desktop: DesktopControl) -> None:
+    """Register or unregister desktop tools to match desktop.enabled."""
+    tools = desktop_tools(desktop)
+    if desktop.enabled:
+        for tool in tools:
+            if registry.get(tool.name) is None:
+                registry.register(tool)
+    else:
+        for tool in tools:
+            if registry.get(tool.name) is not None:
+                registry.unregister(tool.name)

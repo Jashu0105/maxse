@@ -58,6 +58,25 @@ def test_unknown_tool_returns_none() -> None:
     assert reg.get("nope") is None
 
 
+def test_unregister_removes_tool_and_unknown_raises_value_error() -> None:
+    reg = ToolRegistry()
+    tool = _sample_tool()
+    reg.register(tool)
+    assert reg.get("sample") is tool
+    assert [spec.name for spec in reg.specs()] == ["sample"]
+
+    reg.unregister("sample")
+    assert reg.get("sample") is None
+    assert reg.specs() == []
+
+    # Re-registering after unregister succeeds.
+    reg.register(tool)
+    assert reg.get("sample") is tool
+
+    with pytest.raises(ValueError, match="not registered"):
+        reg.unregister("nope")
+
+
 def test_bad_registrations_are_refused() -> None:
     reg = ToolRegistry()
     tool = _sample_tool()

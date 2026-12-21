@@ -21,7 +21,7 @@ from maxse.core.settings import Settings
 from maxse.models.base import Message, Provider, ProviderError
 from maxse.safety.approval import Action, Check
 from maxse.tools.browser import BrowserSession
-from maxse.tools.desktop import DesktopControl
+from maxse.tools.desktop import DesktopControl, sync_desktop_tools
 from maxse.tools.registry import ToolRegistry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -393,8 +393,11 @@ class WebApp:
                 return self._respond_json(
                     start_response, "400 Bad Request", {"error": "enabled must be true or false"}
                 )
-            self.desktop.enabled = enabled
-            return self._respond_json(start_response, "200 OK", {"desktop": self.desktop.enabled})
+            with self._lock:
+                self.desktop.enabled = enabled
+                sync_desktop_tools(self.registry, self.desktop)
+                desktop_enabled = self.desktop.enabled
+            return self._respond_json(start_response, "200 OK", {"desktop": desktop_enabled})
 
         if path == "/api/clear":
             with self._lock:
