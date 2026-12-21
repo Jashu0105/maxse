@@ -100,20 +100,26 @@ def test_path_guard_rules_and_symlinks(tmp_path: Path) -> None:
         guard.check(outside / "secret.txt", write=False)
 
     escape_link = home / "escape.txt"
-    escape_link.symlink_to(secret)
+    try:
+        escape_link.symlink_to(secret)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this OS")
     with pytest.raises(ToolDenied):
         guard.check(escape_link, write=False)
 
 
 def test_system_folders_never_writable_even_when_allowed(tmp_path: Path) -> None:
-    sys_dir = Path("/System")
-    guard = Guard(cwd=tmp_path, allowed=[tmp_path, sys_dir], denied=[sys_dir])
-    assert guard.check(sys_dir / "Library", write=False) == sys_dir.resolve() / "Library"
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    sys_dir = tmp_path / "System"
+    sys_dir.mkdir()
+    guard = Guard(cwd=tmp_path, allowed=[allowed_dir, sys_dir], denied=[sys_dir])
+    assert guard.check(sys_dir / "Library", write=False) == (sys_dir / "Library").resolve()
     with pytest.raises(ToolDenied, match="system folders"):
         guard.check(sys_dir / "Library", write=True)
 
     # Reading a system path without an allowed root is also refused.
-    assert path_problem(sys_dir, write=False, allowed=[tmp_path], denied=[sys_dir]) is not None
+    assert path_problem(sys_dir, write=False, allowed=[allowed_dir], denied=[sys_dir]) is not None
 
 
 def test_under_ignores_case_and_separator() -> None:

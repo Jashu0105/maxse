@@ -9,11 +9,12 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from maxse import __version__
 from maxse.core.cancel import CancelToken
 from maxse.safety.policy import ToolDenied
 from maxse.tools.registry import Tool
 
-USER_AGENT = "Maxse/0.1 (personal assistant; respects robots.txt)"
+USER_AGENT = f"Maxse/{__version__} (personal assistant; respects robots.txt)"
 DDG_SEARCH_URL = "https://html.duckduckgo.com/html/"
 MAX_RESULTS = 8
 MAX_DOWNLOAD_BYTES = 2_000_000

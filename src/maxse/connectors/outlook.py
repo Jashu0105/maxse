@@ -8,7 +8,7 @@ import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -28,7 +28,7 @@ OUTLOOK_SCOPES: tuple[str, ...] = (
 )
 
 MAX_BODY_CHARS = 8000
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_=-]+$")
 
 
 class OutlookError(OAuthError):
@@ -227,7 +227,8 @@ def outlook_tools(session: OutlookSession) -> list[Tool]:
         msg_id = str(args["message_id"])
         if not _validate_id(msg_id):
             return "error: invalid message_id"
-        data, err = _request("GET", f"{GRAPH_BASE_URL}/messages/{msg_id}")
+        safe_id = quote(msg_id, safe="-_=")
+        data, err = _request("GET", f"{GRAPH_BASE_URL}/messages/{safe_id}")
         if err is not None or data is None:
             return err or "error: Microsoft request failed"
         body = data.get("body")

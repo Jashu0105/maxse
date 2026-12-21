@@ -46,3 +46,17 @@ A record of choices made while building Maxse. Newest phase at the bottom.
 31. **macOS global hotkeys left out in 0.2.0.** Global hotkeys on macOS require Input Monitoring / Carbon bindings; the `rumps` menu bar covers Open, Stop, Start at login, and Quit without extra permissions. Windows implements `RegisterHotKey` on a dedicated `GetMessageW` thread.
 32. **Login items are the sole on-disk exception.** `maxse login on` writes only the macOS LaunchAgent plist (`~/Library/LaunchAgents/com.maxse.agent.plist`) or the Windows `HKCU\...\Run` value `Maxse`, and `off` removes it.
 33. **Unsigned installers and CI/release pipeline.** `install.sh`, `install.ps1`, PyInstaller (`Maxse.dmg` / `MaxseSetup.exe`), `ci.yml` (with Ubuntu/macOS/Windows matrix and `bandit`/`pip-audit` security gate), and `package.yml` follow OpenJarvis's tagged release conventions while shipping unsigned bundles documented in `docs/macos-permissions.md`.
+
+## Version 0.2.1: fix pass and assessment record (21 December 2026)
+
+34. **Step 0 — CI run 3 on `eff34bb` ("Release 0.2.0", workflow run `48752832772`):**
+    - Passed: `security`, `lint`, `package-check`, `ubuntu-latest` (Python `3.11` and `3.12`), `macos-latest` (Python `3.11` and `3.12`), `installers (macos-latest)`, and `installers (windows-latest)`.
+    - Failed: `windows-latest / Python 3.11` (`Run pytest`) and `windows-latest / Python 3.12` (`Run pytest`) due to POSIX assumptions in `tests/test_policy.py` (`symlink_to` privilege errors without Developer Mode and POSIX `Path("/System")` in `test_system_folders_never_writable_even_when_allowed`). Fixed `tests/test_policy.py` on `fix/0.2.1` to skip symlink creation cleanly on `OSError` and test denied folders with `tmp_path / "System"`.
+35. **Binding decisions D1–D3 (21 December 2026):**
+    - **D1:** Base `fix/0.2.1` directly on GitHub `main` at `eff34bb` with nothing merged from any other copy.
+    - **D2:** Screen frames and voice audio may only be sent to loopback Ollama or an OpenAI-compatible server bound to `127.0.0.1` or `::1` (never to cloud providers). Recorded now; nothing implemented in `0.2.1`.
+    - **D3:** Assessment-only for Freefall (`docs/FREEFALL-ASSESSMENT.md`, status: **not started**); no Freefall code copied, imported, or vendored.
+36. **T1 — `install.ps1` array unrolling, `$LASTEXITCODE` checks, and Windows PowerShell parse CI gate.** `Find-Python311` returns `,@("python")` so PowerShell does not unwrap a one-item array into a string; every native command checks `$LASTEXITCODE -ne 0`; `.github/workflows/ci.yml` runs `Parser::ParseFile('install.ps1', ...)` on `windows-latest`.
+37. **T2 — Full disclosure of installer artifacts outside Maxse's folders.** `AGENTS.md`, `PRIVACY.md`, `install.sh`, and `README.md` document `$MAXSE_BIN/maxse`, `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`, opt-in login items, and exact uninstall steps for macOS, Linux, and Windows.
+38. **T3 — Outlook Graph message ID allowlist (`[A-Za-z0-9_=-]+`).** Microsoft Graph REST message IDs use URL-safe Base64 characters plus trailing `=` padding (`A-Za-z0-9_-=`), so `=` is allowed while `..`, `/`, and `!` are rejected before any network call, and `SECURITY.md` matches the exact rule.
+39. **T4 — Dynamic `User-Agent` from `maxse.__version__`.** `src/maxse/tools/web.py` builds `USER_AGENT` from `maxse.__version__` (`Maxse/<version> (personal assistant; respects robots.txt)`) and `PRIVACY.md` matches.

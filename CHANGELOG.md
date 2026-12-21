@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+### Fixed
+- Fixed `Find-Python311` in `install.ps1` to return `,@("python")` as a single-item array, checked `$LASTEXITCODE` after each native command, and added a PowerShell parser check in CI on `windows-latest` (T1).
+- Updated Outlook message ID validation in `src/maxse/connectors/outlook.py` (`[A-Za-z0-9_=-]+`) so real Microsoft Graph IDs ending in `=` are accepted while `../x`, `a/b`, and `a!b` are rejected with no network call, and updated `SECURITY.md` to match (T3).
+- Fixed the `[0.1.0]` reference link in `CHANGELOG.md` to point to commit `29ea264` instead of a non-existent `v0.1.0` tag (T5).
+- Fixed `tests/test_policy.py` for Windows CI runners (`symlink_to` privilege check and cross-platform `tmp_path / "System"` test directory).
+
+### Changed
+- Disclosed all files written outside Maxse's folders (`install.sh` launcher, `install.ps1` Start Menu shortcut, and opt-in login items) in `AGENTS.md` and `PRIVACY.md`, made `install.sh` print the launcher path and removal command, and added an Uninstall section to `README.md` (T2).
+- Built the web tool `User-Agent` header dynamically from `maxse.__version__` in `src/maxse/tools/web.py` and updated `PRIVACY.md` to match (T4).
+- Added [docs/FREEFALL-ASSESSMENT.md](docs/FREEFALL-ASSESSMENT.md) and recorded binding decisions D1–D3 and CI run 3 findings in [docs/DECISIONS.md](docs/DECISIONS.md) (T6).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
@@ -27,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native macOS menu bar (`rumps` + LaunchAgent login item) and Windows system tray (`pystray` + Win32 global hotkeys + Run key login item).
 - User installers (`install.sh`, `install.ps1`), PyInstaller + DMG / Inno Setup packaging, privacy test suite, and security documentation.
 
-[Unreleased]: https://github.com/Jashu0105/maxse/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/Jashu0105/maxse/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/Jashu0105/maxse/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Jashu0105/maxse/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Jashu0105/maxse/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Jashu0105/maxse/compare/29ea264...v0.2.0
+[0.1.0]: https://github.com/Jashu0105/maxse/tree/29ea264

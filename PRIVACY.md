@@ -6,12 +6,15 @@ Maxse stores no user data.
 
 Nothing. Prompts, responses, conversation history, file contents, screenshots, clipboard contents, API keys, OAuth tokens, and task results exist only in memory while Maxse runs, and are cleared when the process exits. Maxse writes no log files, no config files, and no cache.
 
-## The one on-disk exception
+## What Maxse and its installers write outside Maxse's folders
 
-The only file or registry entry Maxse may write outside its own install folder is a login item, and only when you turn launch-at-login on (`maxse login on` or the menu/tray **Start at login** item). Turning it off removes what was written:
+Maxse itself writes nothing outside its own install folder unless you opt into launch-at-login. The full list of items written outside Maxse's own folders is:
 
-- **macOS:** `~/Library/LaunchAgents/com.maxse.agent.plist`
-- **Windows:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Maxse`
+- **`install.sh`:** writes a launcher script at `$MAXSE_BIN/maxse` (default `~/.local/bin/maxse`).
+- **`install.ps1`:** writes the Start Menu shortcut `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`.
+- **The login item, only when the user turns it on** (`maxse login on` or the menu/tray **Start at login** item; turning it off removes what was written):
+  - **macOS:** `~/Library/LaunchAgents/com.maxse.agent.plist`
+  - **Windows:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `Maxse`
 
 ## Network destinations
 
@@ -24,7 +27,7 @@ Every network destination Maxse can contact is listed below. No telemetry, analy
 | `api.anthropic.com` | Only when `MAXSE_PROVIDER=anthropic` (or `--provider anthropic`) is chosen | Conversation turns and approved tool outputs |
 | `MAXSE_OPENAI_BASE_URL` | Only when `MAXSE_PROVIDER=openai-compatible` is chosen | Conversation turns and approved tool outputs |
 | `html.duckduckgo.com` | Only when the user approves a `web_search` tool call | Search query string |
-| User-approved websites (`http`/`https`) | Only when the user approves `fetch_page` (checks `robots.txt` first) or `open_url` | Standard HTTP request with `User-Agent: Maxse/0.1 (personal assistant; respects robots.txt)` |
+| User-approved websites (`http`/`https`) | Only when the user approves `fetch_page` (checks `robots.txt` first) or `open_url` | Standard HTTP request with `User-Agent: Maxse/<version> (personal assistant; respects robots.txt)` |
 | Playwright browser download | Once, only when the user manually runs `python -m playwright install chromium` | Browser binary download |
 | Local web interface (`127.0.0.1` only) | When `maxse gui`, `menubar`, or `tray` is running | Local loopback UI and API protected by a per-launch token |
 | `accounts.google.com` & `oauth2.googleapis.com` | Only when the user runs Google sign-in | OAuth 2.0 + PKCE authorization and token exchange |

@@ -10,8 +10,10 @@ These rules apply to every change in this repository. Read them before writing c
   is always redacted in logs. Never log tracebacks from code that handles user data.
 - No telemetry, analytics, crash reports, or update checks that include user content.
 - Every network destination Maxse can contact is listed in `PRIVACY.md` before it ships.
-- The only thing written outside Maxse's own folders is a login item, and only when the user turns
-  login on. Turning it off removes what was written.
+- The only items written outside Maxse's own folders are:
+  * `install.sh` writes a launcher script at `$MAXSE_BIN/maxse` (default `~/.local/bin/maxse`).
+  * `install.ps1` writes the Start Menu shortcut `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Maxse.lnk`.
+  * The login item, only when the user turns it on (turning it off removes what was written).
 
 ## Deletion
 
