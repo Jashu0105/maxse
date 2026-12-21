@@ -19,8 +19,12 @@ Maxse is a local-first personal AI assistant for macOS (primary) and Windows 11 
 - Local-only web interface (`maxse gui`) protected by a per-launch token and strict CSP
 - Native macOS menu bar app (`maxse menubar`), Windows system tray app (`maxse tray`) with global hotkeys, and opt-in start-at-login (`maxse login on|off|status`)
 - One-step user installers (`install.sh`, `install.ps1`) and standalone app packaging (`Maxse.dmg`, `MaxseSetup.exe`)
+- Local push-to-talk voice input (`/voice`, Enter to start/stop, audio kept in memory only, transcript confirmation before sending) with `pip install -e ".[voice]"`
+- Spoken replies on macOS via `say` (`/speak on` / `/speak off`, off by default)
 
 **Not yet:**
+- Hold-to-talk voice input (needs a system-wide hotkey)
+- Spoken replies on Windows
 - Global hotkeys on macOS (use the menu bar items)
 - Screenshot capture tool
 - Apple Calendar / Reminders integration
@@ -83,7 +87,7 @@ By default Maxse connects to local **Ollama** at `http://127.0.0.1:11434` using 
 
 ## Commands
 
-- `maxse` — start interactive chat (`maxse>`). Supports `/allow FOLDER`, `/desktop on|off`, `/google signin|signout`, `/outlook signin|signout`. Ctrl+C cancels a running task or sign-in; Ctrl+D exits.
+- `maxse` — start interactive chat (`maxse>`). Supports `/help`, `/allow FOLDER`, `/desktop on|off`, `/voice`, `/speak on|off`, `/google signin|signout`, `/outlook signin|signout`. Ctrl+C cancels a running task, sign-in, recording, or spoken reply; Ctrl+D exits.
 - `maxse run "TASK"` — run a single task and exit.
 - `maxse gui` — start the local web interface on `127.0.0.1`, print its tokenized URL, and open a browser.
 - `maxse menubar` — start the macOS menu bar app.
@@ -107,6 +111,9 @@ Settings come only from environment variables. Maxse never writes a config file.
 | `MAXSE_OPENAI_API_KEY` | none | Optional Bearer token for OpenAI-compatible servers |
 | `ANTHROPIC_API_KEY` | prompted if unset | Anthropic API key (held in memory only) |
 | `MAXSE_DESKTOP_CONTROL` | off | `1`, `true`, `yes`, or `on` enables desktop mouse/keyboard control |
+| `MAXSE_HOME` | `~/.local/share/maxse` | Base folder for optional downloaded speech models (`$MAXSE_HOME/models`), created only after download consent |
+| `MAXSE_VOICE_MODEL` | `base` | `faster-whisper` model name for `/voice` |
+| `MAXSE_VOICE_LANGUAGE` | auto-detect | Optional language code for `/voice` transcription |
 | `MAXSE_GOOGLE_CLIENT_ID` | none | Google OAuth Desktop app client ID |
 | `MAXSE_GOOGLE_CLIENT_SECRET` | none | Optional Google OAuth client secret |
 | `MAXSE_MICROSOFT_CLIENT_ID` | none | Microsoft Entra public client application ID |
@@ -131,6 +138,8 @@ Settings come only from environment variables. Maxse never writes a config file.
 | Local web interface (`maxse gui`) | built | built | Loopback `127.0.0.1` with per-launch token |
 | Menu bar / System tray | built | built | `rumps` on macOS; `pystray` + `Pillow` on Windows |
 | Global hotkeys | gap | built | Windows `RegisterHotKey`; macOS uses the menu bar |
+| Voice input (`/voice`) | built | built | Optional `maxse[voice]` extra; audio stays in memory only; approvals stay typed |
+| Spoken replies (`/speak on\|off`) | built | gap | Uses macOS `say` (off by default); other OSes print a clear message |
 | Launch at login (`maxse login`) | built | built | LaunchAgent plist on macOS; `HKCU` Run key on Windows |
 | Screenshots & Apple Calendar | planned | planned | Not built in 0.2.0 |
 | Code signing & notarization | gap | gap | Unsigned bundles in 0.2.0 |

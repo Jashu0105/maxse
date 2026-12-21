@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional `voice` extra (`faster-whisper>=1.0`, `sounddevice>=0.4`) with lazy imports and a clear install message when absent.
+- Local-first `src/maxse/voice/` module: in-memory push-to-talk recording (`record_until_enter`), lazy on-device transcription (`FasterWhisperTranscriber` with `MAXSE_VOICE_MODEL`, `MAXSE_VOICE_LANGUAGE`, and explicit download consent into `MAXSE_HOME`), and macOS-only spoken replies (`speak` / `SpeechPlayer` using `["say", text]` with `shell=False`).
+- Chat commands `/voice`, `/speak on`, `/speak off`, and `/help` (with spoken replies off by default, transcript confirmation before sending, and typed-only approvals).
+- Updated `PRIVACY.md`, `docs/macos-permissions.md`, `README.md`, and `docs/DECISIONS.md` (decisions V1–V5 and model download consent).
+
 ## [0.2.1] - 2026-12-21
 
 ### Fixed

@@ -21,7 +21,7 @@ from maxse.connectors.oauth import OAuthError
 from maxse.connectors.outlook import OutlookError, OutlookSession, outlook_tools
 from maxse.core.agent import TaskResult, run_task
 from maxse.core.cancel import Cancelled, CancelToken
-from maxse.core.logging_setup import UserContent, configure_logging
+from maxse.core.logging_setup import RedactUserContent, UserContent, configure_logging
 from maxse.core.settings import SUPPORTED_PROVIDERS, Settings, SettingsError
 from maxse.models.base import Message, Provider, ProviderError
 from maxse.models.factory import build_provider
@@ -50,11 +50,31 @@ from maxse.tools.system import system_tools
 from maxse.tools.web import web_tools
 from maxse.ui.console import ConsoleSink
 from maxse.ui.web.server import WebApp, WebServer
+from maxse.voice import (
+    SPEAK_UNAVAILABLE_MESSAGE,
+    FasterWhisperTranscriber,
+    SpeechPlayer,
+    Transcriber,
+    VoiceError,
+    VoiceExtraMissing,
+    record_until_enter,
+)
 
 DRY_RUN_NOTE = "dry run: no actions taken"
+CHAT_HELP = (
+    "Commands:\n"
+    "  /help              show this help\n"
+    "  /allow FOLDER      allow an extra folder for this session\n"
+    "  /desktop on|off    toggle desktop mouse/keyboard control\n"
+    "  /voice             record a voice message (Enter to start/stop)\n"
+    "  /speak on|off      toggle spoken replies (macOS only; off by default)\n"
+    "  /google signin|signout\n"
+    "  /outlook signin|signout"
+)
 _DESKTOP_TRUE: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
 logger = logging.getLogger(__name__)
+logger.addFilter(RedactUserContent())
 
 
 def _package_version() -> str:
@@ -322,6 +342,54 @@ def _run_single_task(
         browser.close()
 
 
+def _record_voice() -> bytes:
+    return record_until_enter()
+
+
+def _make_transcriber() -> Transcriber:
+    return FasterWhisperTranscriber()
+
+
+def _make_speaker() -> SpeechPlayer:
+    return SpeechPlayer()
+
+
+def _capture_voice_prompt(transcriber_holder: list[Transcriber]) -> str | None:
+    audio = b""
+    try:
+        audio = _record_voice()
+        if not transcriber_holder:
+            transcriber_holder.append(_make_transcriber())
+        transcript = transcriber_holder[0].transcribe(audio)
+    except VoiceExtraMissing as exc:
+        print(str(exc))
+        return None
+    except VoiceError as exc:
+        print(f"maxse: {exc}")
+        return None
+    except KeyboardInterrupt:
+        print("\nVoice recording cancelled.")
+        return None
+    finally:
+        del audio
+
+    if not transcript.strip():
+        print("No speech detected.")
+        return None
+
+    logger.info("voice transcript received: %s", UserContent(transcript))
+    print(f"Transcript: {transcript}")
+    try:
+        confirm = input("Send? [Y/n] ")
+    except (EOFError, KeyboardInterrupt):
+        print("\nVoice message cancelled.")
+        return None
+    if confirm.strip().lower() not in {"", "y", "yes"}:
+        print("Voice message cancelled.")
+        return None
+    return transcript
+
+
 def _chat(
     *,
     settings: Settings,
@@ -334,71 +402,95 @@ def _chat(
     outlook: OutlookSession,
     dry_run: bool,
 ) -> int:
-    print("Maxse chat. Type a message and press Enter. Press Ctrl+D to quit.")
+    print(
+        "Maxse chat. Type a message and press Enter. Type /help for commands. Press Ctrl+D to quit."
+    )
     if dry_run:
         print(DRY_RUN_NOTE)
 
     history: list[Message] = []
-    gate = ConsoleGate()
+    gate = ConsoleGate(ask=lambda prompt: input(prompt))
+    speaker = _make_speaker()
+    speak_enabled = False
+    transcriber_holder: list[Transcriber] = []
 
-    while True:
-        try:
-            line = input("maxse> ")
-        except EOFError:
-            print()
-            return 0
+    try:
+        while True:
+            try:
+                line = input("maxse> ")
+            except EOFError:
+                print()
+                return 0
 
-        text = line.strip()
-        if not text:
-            continue
+            # Stop any active spoken reply as soon as the user sends a new line.
+            speaker.stop()
 
-        if text.startswith("/"):
-            _handle_chat_command(
-                text,
-                guard=guard,
-                desktop=desktop,
-                google=google,
-                outlook=outlook,
-            )
-            continue
+            text = line.strip()
+            if not text:
+                continue
 
-        logger.info("chat message received: %s", UserContent(text))
-        sink = ConsoleSink()
-        snapshot = len(history)
+            if text.startswith("/"):
+                voice_prompt, speak_enabled = _handle_chat_command(
+                    text,
+                    guard=guard,
+                    desktop=desktop,
+                    google=google,
+                    outlook=outlook,
+                    speaker=speaker,
+                    speak_enabled=speak_enabled,
+                    transcriber_holder=transcriber_holder,
+                )
+                if voice_prompt is None:
+                    continue
+                text = voice_prompt
 
-        def _exec_task(
-            cancel: CancelToken,
-            *,
-            msg: str = text,
-            task_sink: ConsoleSink = sink,
-        ) -> TaskResult:
-            return run_task(
-                msg,
-                history=history,
-                provider=provider,
-                registry=registry,
-                gate=gate,
-                sink=task_sink,
-                cancel=cancel,
-                step_limit=settings.step_limit,
-                dry_run=dry_run,
-            )
+            logger.info("chat message received: %s", UserContent(text))
+            sink = ConsoleSink()
+            snapshot = len(history)
 
-        try:
-            result: TaskResult = _run_with_sigint_cancel(_exec_task)
-            sink.finish()
-            if result.stopped == "cancelled":
-                print("Task cancelled.")
-            elif result.stopped == "step_limit":
-                print("[stopped: reached step limit]")
-        except KeyboardInterrupt:
-            del history[snapshot:]
-            print("\nTask cancelled.")
-        except ProviderError as exc:
-            del history[snapshot:]
-            print(f"maxse: {exc}", file=sys.stderr)
-        finally:
-            browser.close()
+            def _exec_task(
+                cancel: CancelToken,
+                *,
+                msg: str = text,
+                task_sink: ConsoleSink = sink,
+            ) -> TaskResult:
+                return run_task(
+                    msg,
+                    history=history,
+                    provider=provider,
+                    registry=registry,
+                    gate=gate,
+                    sink=task_sink,
+                    cancel=cancel,
+                    step_limit=settings.step_limit,
+                    dry_run=dry_run,
+                )
+
+            try:
+                result: TaskResult = _run_with_sigint_cancel(_exec_task)
+                sink.finish()
+                if result.stopped == "cancelled":
+                    speaker.stop()
+                    print("Task cancelled.")
+                else:
+                    if result.stopped == "step_limit":
+                        print("[stopped: reached step limit]")
+                    if speak_enabled and result.text.strip():
+                        try:
+                            speaker.speak(result.text)
+                        except VoiceError as exc:
+                            print(f"maxse: {exc}", file=sys.stderr)
+            except KeyboardInterrupt:
+                speaker.stop()
+                del history[snapshot:]
+                print("\nTask cancelled.")
+            except ProviderError as exc:
+                del history[snapshot:]
+                print(f"maxse: {exc}", file=sys.stderr)
+            finally:
+                browser.close()
+    finally:
+        speaker.stop()
 
 
 def _handle_chat_command(
@@ -408,45 +500,68 @@ def _handle_chat_command(
     desktop: DesktopControl,
     google: GoogleSession,
     outlook: OutlookSession,
-) -> None:
+    speaker: SpeechPlayer,
+    speak_enabled: bool,
+    transcriber_holder: list[Transcriber],
+) -> tuple[str | None, bool]:
+    if command == "/help":
+        print(CHAT_HELP)
+        return None, speak_enabled
+
+    if command == "/voice":
+        return _capture_voice_prompt(transcriber_holder), speak_enabled
+
+    if command == "/speak on":
+        if current_os() is not OSName.MACOS:
+            print(SPEAK_UNAVAILABLE_MESSAGE)
+            return None, False
+        print("Spoken replies are on for this session.")
+        return None, True
+
+    if command == "/speak off":
+        speaker.stop()
+        print("Spoken replies are off.")
+        return None, False
+
     if command.startswith("/allow "):
         folder = command[len("/allow ") :].strip()
         if not folder:
             print("Usage: /allow FOLDER")
-            return
+            return None, speak_enabled
         added = guard.allow(folder)
         print(f"Allowed for this session: {added}")
-        return
+        return None, speak_enabled
 
     if command == "/desktop on":
         desktop.enabled = True
         print("Desktop control is on for this session.")
-        return
+        return None, speak_enabled
 
     if command == "/desktop off":
         desktop.enabled = False
         print("Desktop control is off.")
-        return
+        return None, speak_enabled
 
     if command == "/google signin":
         _sign_in_connector("Google", google.sign_in)
-        return
+        return None, speak_enabled
 
     if command == "/google signout":
         google.sign_out()
         print("Signed out of Google.")
-        return
+        return None, speak_enabled
 
     if command == "/outlook signin":
         _sign_in_connector("Outlook", outlook.sign_in)
-        return
+        return None, speak_enabled
 
     if command == "/outlook signout":
         outlook.sign_out()
         print("Signed out of Outlook.")
-        return
+        return None, speak_enabled
 
     print(f"Unknown command: {command}")
+    return None, speak_enabled
 
 
 def _sign_in_connector(
