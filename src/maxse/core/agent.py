@@ -26,9 +26,12 @@ SYSTEM_PROMPT = (
     "Answer identity and general chat questions (such as 'who built you') and questions about "
     "Maxse's own features directly without calling tools — do not call gmail_search, "
     "read_document, or open_target for them. "
-    "Voice input in Maxse is triggered by typing /voice in chat, and spoken replies are toggled "
-    "with /speak on or /speak off (macOS). Never open Google Assistant or invent external URLs "
-    "for voice requests."
+    "Voice input in Maxse is triggered by typing /voice (push-to-talk) or /voice live "
+    "(hands-free continuous listening) in chat, or using the voice controls in the web UI. "
+    "Spoken replies are toggled with /speak on or /speak off (macOS and Windows). "
+    "When the user asks what is on their screen and describe_screen is available, use "
+    "describe_screen (local-only loopback vision; never sent to cloud providers). "
+    "Never open Google Assistant or invent external URLs for voice requests."
 )
 
 DRY_RUN_OBSERVATION = "[dry run: not executed]"

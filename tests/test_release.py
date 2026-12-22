@@ -30,16 +30,19 @@ def test_installers_ci_and_docs_stay_aligned() -> None:
     assert 'return ,@("python")' in ps1
     assert "$LASTEXITCODE -ne 0" in ps1
 
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["optional-dependencies"]["vision"] == ["pillow>=10.0"]
+
     sh = (ROOT / "install.sh").read_text(encoding="utf-8")
     assert "Installed launcher:" in sh
     assert "To remove Maxse" in sh
-    for flag in ("--with-voice", "--with-desktop", "--with-browser", "--all"):
+    for flag in ("--with-voice", "--with-vision", "--with-desktop", "--with-browser", "--all"):
         assert flag in sh
     assert "playwright install chromium" in sh
     assert "/opt/homebrew/bin/python3.12" in sh
 
     build_sh = (ROOT / "packaging/macos/build_app.sh").read_text(encoding="utf-8")
-    for flag in ("--with-voice", "--with-desktop", "--with-browser", "--all"):
+    for flag in ("--with-voice", "--with-vision", "--with-desktop", "--with-browser", "--all"):
         assert flag in build_sh
     assert "playwright install chromium" in build_sh
     assert "/opt/homebrew/bin/python3.12" in build_sh

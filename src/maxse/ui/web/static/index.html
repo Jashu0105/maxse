@@ -12,6 +12,7 @@
       <div class="brand">
         <h1>Maxse</h1>
         <span id="model-badge" class="badge">Loading...</span>
+        <span id="vision-badge" class="badge muted">Screen vision: checking...</span>
         <span id="model-name" class="meta"></span>
       </div>
       <div class="controls">
@@ -21,9 +22,19 @@
           <button id="google-cancel-btn" type="button" class="btn btn-secondary" hidden>Cancel</button>
           <button id="google-signout-btn" type="button" class="btn btn-secondary" hidden>Sign out</button>
         </div>
+        <div class="outlook-box">
+          <span id="outlook-status" class="meta">Outlook: checking...</span>
+          <button id="outlook-signin-btn" type="button" class="btn btn-secondary">Sign in to Outlook</button>
+          <button id="outlook-cancel-btn" type="button" class="btn btn-secondary" hidden>Cancel</button>
+          <button id="outlook-signout-btn" type="button" class="btn btn-secondary" hidden>Sign out</button>
+        </div>
         <label class="toggle">
           <input id="desktop-checkbox" type="checkbox">
           <span>Desktop control</span>
+        </label>
+        <label class="toggle">
+          <input id="speak-checkbox" type="checkbox">
+          <span>Speak replies</span>
         </label>
         <button id="new-chat-btn" type="button" class="btn btn-secondary">New chat</button>
         <button id="stop-btn" type="button" class="btn btn-danger" disabled>Stop</button>
@@ -34,9 +45,16 @@
 
     <div id="approvals" class="approvals"></div>
 
+    <div id="voice-status" class="voice-status meta" aria-live="polite"></div>
+
     <form id="task-form" class="composer">
       <textarea id="task-input" rows="2" placeholder="Ask Maxse to do something on your computer..."></textarea>
-      <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+      <div class="composer-actions">
+        <button id="voice-btn" type="button" class="btn btn-secondary">Voice</button>
+        <button id="voice-live-btn" type="button" class="btn btn-secondary">Live voice</button>
+        <button id="voice-stop-btn" type="button" class="btn btn-danger" hidden>Stop voice</button>
+        <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+      </div>
     </form>
   </div>
   <script src="/app.js"></script>

@@ -4,18 +4,20 @@ set -euo pipefail
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 WITH_VOICE=0
+WITH_VISION=0
 WITH_DESKTOP=0
 WITH_BROWSER=0
 
 usage() {
   cat <<EOF
-Usage: ./install.sh [--with-voice] [--with-desktop] [--with-browser] [--all]
+Usage: ./install.sh [--with-voice] [--with-vision] [--with-desktop] [--with-browser] [--all]
 
 Options:
   --with-voice    Install voice input dependencies (faster-whisper, sounddevice)
+  --with-vision   Install local screen vision dependency (pillow)
   --with-desktop  Install desktop control dependencies (pyautogui)
   --with-browser  Install Playwright and download Chromium
-  --all           Install voice, desktop, and browser extras (plus Chromium)
+  --all           Install voice, vision, desktop, and browser extras (plus Chromium)
   -h, --help      Show this help message
 EOF
 }
@@ -25,6 +27,9 @@ while [[ $# -gt 0 ]]; do
     --with-voice)
       WITH_VOICE=1
       ;;
+    --with-vision)
+      WITH_VISION=1
+      ;;
     --with-desktop)
       WITH_DESKTOP=1
       ;;
@@ -33,6 +38,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --all)
       WITH_VOICE=1
+      WITH_VISION=1
       WITH_DESKTOP=1
       WITH_BROWSER=1
       ;;
@@ -102,6 +108,9 @@ fi
 EXTRAS="app,documents"
 if [[ "$WITH_VOICE" -eq 1 ]]; then
   EXTRAS="${EXTRAS},voice"
+fi
+if [[ "$WITH_VISION" -eq 1 ]]; then
+  EXTRAS="${EXTRAS},vision"
 fi
 if [[ "$WITH_DESKTOP" -eq 1 ]]; then
   EXTRAS="${EXTRAS},desktop"

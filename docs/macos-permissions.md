@@ -8,8 +8,8 @@ Because Maxse runs locally and automates apps or folders only when you ask, macO
 | --- | --- | --- | --- |
 | Automation (`System Events`, `Finder`) | Listing running apps, setting volume, notifications, moving items to Trash | **System Settings > Privacy & Security > Automation** | Active |
 | Accessibility | Opt-in desktop mouse clicks and keyboard typing (`MAXSE_DESKTOP_CONTROL=1` or `/desktop on`) | **System Settings > Privacy & Security > Accessibility** | Active (opt-in) |
-| Microphone | Push-to-talk voice input in chat (`/voice`), granted to your terminal app | **System Settings > Privacy & Security > Microphone** | Active (opt-in via `maxse[voice]`) |
-| Screen Recording | Capturing screenshots | **System Settings > Privacy & Security > Screen Recording** | Not yet built |
+| Microphone | Push-to-talk (`/voice`) and hands-free live voice (`/voice live`) in chat and web UI, granted to your terminal or app | **System Settings > Privacy & Security > Microphone** | Active (opt-in via `maxse[voice]`) |
+| Screen Recording | Opt-in in-memory screen capture for `describe_screen` (loopback vision models only; never sent to cloud providers) | **System Settings > Privacy & Security > Screen Recording** | Active (opt-in via `maxse[vision]`) |
 | Full Disk Access | Reading protected locations (Mail database, Safari history, Time Machine) | **System Settings > Privacy & Security > Full Disk Access** | Optional (only if you grant protected data) |
 | Input Monitoring | Global keyboard shortcuts on macOS | **System Settings > Privacy & Security > Input Monitoring** | Not yet built |
 

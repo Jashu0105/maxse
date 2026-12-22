@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `install.sh` and `packaging/macos/build_app.sh` to support `--with-voice`, `--with-desktop`, `--with-browser`, and `--all` (running `playwright install chromium` when browser support is requested), prefer Python 3.12 (including Homebrew paths) over Python 3.14+, and recreate `$HOME_DIR/venv` when the existing venv Python version differs.
 
 ### Added
+- Local-only screen vision (`describe_screen`) gated behind loopback providers (`127.0.0.1` / `::1`) per Decision D2, with optional `MAXSE_VISION_MODEL`, in-memory PNG capture via `maxse[vision]` (`pillow>=10.0`), and defense-in-depth refusals in model providers.
+- Hands-free live voice mode (`/voice live`) powered by pure-Python float32 RMS VAD (`record_utterance_vad`), stop phrases, `speaker.wait()` anti-echo, `UserContent` logging, and typed-only approvals (Decision V3).
+- Windows spoken replies via PowerShell `System.Speech.Synthesis.SpeechSynthesizer` (`shell=False`, `MAXSE_SPEAK_TEXT` environment variable, zero script interpolation), enabling `/speak on|off` on both macOS and Windows.
+- Web UI parity: Outlook OAuth sign-in/cancel/sign-out (`/api/outlook/*`), voice/live voice/speak endpoints (`/api/voice/*`), `outlook` / `voice` / `screen_vision` fields on `/api/status`, click-only approvals, zero browser storage, and strict CSP.
+- Added `vision = ["pillow>=10.0"]` to `pyproject.toml`, `--with-vision` (and inclusion in `--all`) to `install.sh` and `packaging/macos/build_app.sh`, and updated `SYSTEM_PROMPT`, `PRIVACY.md`, `docs/macos-permissions.md`, `README.md`, and `docs/DECISIONS.md` (Decision 43).
 - Optional `voice` extra (`faster-whisper>=1.0`, `sounddevice>=0.4`) with lazy imports and a clear install message when absent.
 - Local-first `src/maxse/voice/` module: in-memory push-to-talk recording (`record_until_enter`), lazy on-device transcription (`FasterWhisperTranscriber` with `MAXSE_VOICE_MODEL`, `MAXSE_VOICE_LANGUAGE`, and explicit download consent into `MAXSE_HOME`), and macOS-only spoken replies (`speak` / `SpeechPlayer` using `["say", text]` with `shell=False`).
 - Chat commands `/voice`, `/speak on`, `/speak off`, and `/help` (with spoken replies off by default, transcript confirmation before sending, and typed-only approvals).
