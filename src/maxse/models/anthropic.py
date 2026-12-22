@@ -23,10 +23,15 @@ from maxse.models.base import (
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
+IMAGES_FORBIDDEN_ERROR = (
+    "screen images cannot be sent to Anthropic; use a local loopback model server."
+)
 
 
 def to_wire(messages: Sequence[Message]) -> tuple[str, list[dict[str, Any]]]:
     """Translate Maxse messages into Anthropic system text and message list."""
+    if any(msg.images for msg in messages):
+        raise ProviderError(IMAGES_FORBIDDEN_ERROR)
     system_parts = [m.content for m in messages if m.role == "system" and m.content]
     system_text = "\n\n".join(system_parts)
 
@@ -110,6 +115,8 @@ class AnthropicProvider(Provider):
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        if any(msg.images for msg in messages):
+            raise ProviderError(IMAGES_FORBIDDEN_ERROR)
         if self._client is not None:
             yield from self._stream_with_client(self._client, messages, tools)
             return
@@ -123,6 +130,8 @@ class AnthropicProvider(Provider):
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        if any(msg.images for msg in messages):
+            raise ProviderError(IMAGES_FORBIDDEN_ERROR)
         system_text, wire_messages = to_wire(messages)
         body: dict[str, Any] = {
             "model": self.model,

@@ -7,8 +7,21 @@ from abc import ABC, abstractmethod
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 Role = Literal["system", "user", "assistant", "tool"]
+LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1"})
+
+
+def is_loopback_url(url: str) -> bool:
+    """Return True only for http/https URLs targeting 127.0.0.1 or ::1."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    return parsed.hostname in LOOPBACK_HOSTS
 
 
 @dataclass(frozen=True)
@@ -38,6 +51,7 @@ class Message:
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str = ""
     tool_name: str = ""
+    images: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

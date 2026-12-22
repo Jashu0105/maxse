@@ -1,12 +1,19 @@
-"""Local-first voice input and macOS spoken replies for Maxse."""
+"""Local-first voice input and macOS/Windows spoken replies for Maxse."""
 
 from maxse.voice.recorder import (
     CHANNELS,
+    DEFAULT_MAX_UTTERANCE_SECONDS,
+    DEFAULT_SILENCE_SECONDS,
+    DEFAULT_SILENCE_THRESHOLD,
     INSTALL_VOICE_MESSAGE,
     SAMPLE_RATE,
     VoiceError,
     VoiceExtraMissing,
+    is_stop_phrase,
+    pcm_float32_rms,
     record_until_enter,
+    record_utterance_vad,
+    voice_vad_settings,
 )
 from maxse.voice.speaker import (
     SPEAK_UNAVAILABLE_MESSAGE,
@@ -27,6 +34,9 @@ from maxse.voice.transcriber import (
 
 __all__ = [
     "CHANNELS",
+    "DEFAULT_MAX_UTTERANCE_SECONDS",
+    "DEFAULT_SILENCE_SECONDS",
+    "DEFAULT_SILENCE_THRESHOLD",
     "DEFAULT_VOICE_MODEL",
     "FasterWhisperTranscriber",
     "INSTALL_VOICE_MESSAGE",
@@ -38,10 +48,14 @@ __all__ = [
     "VoiceExtraMissing",
     "confirm_voice_download",
     "download_prompt",
+    "is_stop_phrase",
     "models_dir",
+    "pcm_float32_rms",
     "record_until_enter",
+    "record_utterance_vad",
     "speak",
     "stop_speaking",
     "voice_language",
     "voice_model_name",
+    "voice_vad_settings",
 ]

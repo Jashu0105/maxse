@@ -5,7 +5,11 @@ from __future__ import annotations
 import builtins
 import io
 import logging
+import math
+import struct
 import subprocess
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,11 +19,15 @@ from typing import Any
 import pytest
 
 from maxse.cli import main as cli_main
+from maxse.core.cancel import CancelToken
 from maxse.core.logging_setup import REDACTED
 from maxse.models.base import TextDelta, ToolCall, ToolCallRequest
 from maxse.models.mock import MockProvider
 from maxse.platform.common.detect import OSName
 from maxse.voice import (
+    DEFAULT_MAX_UTTERANCE_SECONDS,
+    DEFAULT_SILENCE_SECONDS,
+    DEFAULT_SILENCE_THRESHOLD,
     INSTALL_VOICE_MESSAGE,
     SAMPLE_RATE,
     SPEAK_UNAVAILABLE_MESSAGE,
@@ -28,13 +36,18 @@ from maxse.voice import (
     VoiceError,
     VoiceExtraMissing,
     download_prompt,
+    is_stop_phrase,
     models_dir,
+    pcm_float32_rms,
     record_until_enter,
+    record_utterance_vad,
     speak,
     stop_speaking,
     voice_language,
     voice_model_name,
+    voice_vad_settings,
 )
+from maxse.voice.recorder import PRE_ROLL_CHUNKS
 
 
 class _FakeRawInputStream:
@@ -364,19 +377,109 @@ def test_speak_uses_argument_list_without_shell_and_stops_previous(
 
 
 def test_speak_on_non_macos_prints_message_without_running_say() -> None:
+    # Windows uses PowerShell SpeechSynthesizer with shell=False and env var (no interpolation).
+    win_calls: list[tuple[list[str], dict[str, Any]]] = []
+    win_procs: list[_FakeProcess] = []
+
+    def fake_win_popen(argv: list[str], **kwargs: Any) -> _FakeProcess:
+        proc = _FakeProcess()
+        win_calls.append((argv, kwargs))
+        win_procs.append(proc)
+        return proc
+
+    tricky = 'Hello $(Get-Process); "quoted" `whoami`'
+    win_buf = io.StringIO()
+    win_player = SpeechPlayer(os_name=OSName.WINDOWS, popen=fake_win_popen, stream=win_buf)
+    win_player.speak(tricky)
+
+    expected_cmd = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Speak($env:MAXSE_SPEAK_TEXT)"
+    )
+    assert len(win_calls) == 1
+    assert win_calls[0][0] == ["powershell.exe", "-NoProfile", "-Command", expected_cmd]
+    assert win_calls[0][1]["shell"] is False
+    assert win_calls[0][1]["env"]["MAXSE_SPEAK_TEXT"] == tricky
+    assert tricky not in " ".join(win_calls[0][0])
+    assert win_buf.getvalue() == ""
+    win_player.stop()
+    assert win_procs[0].terminated is True
+
+    # OSName.OTHER prints SPEAK_UNAVAILABLE_MESSAGE without spawning any subprocess.
     called = False
 
-    def fake_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
+    def fake_other_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
         nonlocal called
         called = True
         return _FakeProcess()
 
     buf = io.StringIO()
-    player = SpeechPlayer(os_name=OSName.WINDOWS, popen=fake_popen, stream=buf)
+    player = SpeechPlayer(os_name=OSName.OTHER, popen=fake_other_popen, stream=buf)
     player.speak("hello")
 
     assert called is False
     assert SPEAK_UNAVAILABLE_MESSAGE in buf.getvalue()
+
+
+def test_speech_player_supported_is_speaking_wait_and_errors() -> None:
+    assert SpeechPlayer(os_name=OSName.MACOS).supported() is True
+    assert SpeechPlayer(os_name=OSName.WINDOWS).supported() is True
+    assert SpeechPlayer(os_name=OSName.OTHER).supported() is False
+    assert SpeechPlayer(os_name=OSName.OTHER).supported(os_name=OSName.WINDOWS) is True
+    assert SpeechPlayer(os_name=OSName.MACOS).supported(os_name=OSName.OTHER) is False
+
+    class _ControllableProcess(_FakeProcess):
+        def __init__(self) -> None:
+            super().__init__()
+            self.wait_timeouts: list[float | None] = []
+            self.raise_timeout = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.wait_timeouts.append(timeout)
+            if self.raise_timeout:
+                raise subprocess.TimeoutExpired(cmd="say", timeout=timeout or 0.0)
+            self.returncode = 0
+            return 0
+
+    proc = _ControllableProcess()
+    player = SpeechPlayer(os_name=OSName.MACOS, popen=lambda *_a, **_kw: proc)
+    assert player.is_speaking() is False
+    player.wait()
+
+    player.speak("testing wait")
+    assert player.is_speaking() is True
+
+    proc.raise_timeout = True
+    player.wait(timeout=0.05)
+    assert proc.wait_timeouts == [0.05]
+    assert player.is_speaking() is True
+
+    proc.raise_timeout = False
+    player.wait(timeout=0.2)
+    assert proc.wait_timeouts == [0.05, 0.2]
+    assert player.is_speaking() is False
+
+    # Whitespace-only speech stops existing speech without launching a process.
+    launches = 0
+
+    def counting_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
+        nonlocal launches
+        launches += 1
+        return _FakeProcess()
+
+    quiet_player = SpeechPlayer(os_name=OSName.MACOS, popen=counting_popen)
+    quiet_player.speak("hello")
+    quiet_player.speak("   ")
+    assert launches == 1
+    assert quiet_player.is_speaking() is False
+
+    # OSError from subprocess raises VoiceError on Windows as well as macOS.
+    def failing_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
+        raise OSError("missing powershell")
+
+    with pytest.raises(VoiceError, match="PowerShell"):
+        SpeechPlayer(os_name=OSName.WINDOWS, popen=failing_popen).speak("hi")
 
 
 def test_speak_defaults_to_off_and_toggles_in_chat(
@@ -516,3 +619,271 @@ def test_voice_env_helpers_and_help_command(
     out = capsys.readouterr().out
     assert "/voice" in out
     assert "/speak on|off" in out
+
+
+def _pcm_chunk(amplitude: float, samples: int = 8) -> bytes:
+    return struct.pack(f"<{samples}f", *([amplitude] * samples))
+
+
+class _ScriptedRawInputStream:
+    def __init__(
+        self,
+        *,
+        samplerate: int,
+        channels: int,
+        dtype: str,
+        callback: Callable[[Any, int, Any, Any], None],
+        script: list[tuple[float, bytes]],
+        on_start: Callable[[], None] | None = None,
+    ) -> None:
+        self.samplerate = samplerate
+        self.channels = channels
+        self.dtype = dtype
+        self._callback = callback
+        self._script = script
+        self._on_start = on_start
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.entered = False
+        self.exited = False
+
+    def _run(self) -> None:
+        if self._on_start is not None:
+            self._on_start()
+        for delay, chunk in self._script:
+            if delay > 0 and self._stop.wait(delay):
+                return
+            if self._stop.is_set():
+                return
+            self._callback(chunk, len(chunk) // 4, None, 0)
+
+    def __enter__(self) -> _ScriptedRawInputStream:
+        self.entered = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.exited = True
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+
+
+class _ScriptedSoundDevice:
+    def __init__(
+        self,
+        script: list[tuple[float, bytes]],
+        *,
+        on_start: Callable[[], None] | None = None,
+    ) -> None:
+        self._script = script
+        self._on_start = on_start
+        self.streams: list[_ScriptedRawInputStream] = []
+
+    def RawInputStream(  # noqa: N802
+        self,
+        *,
+        samplerate: int,
+        channels: int,
+        dtype: str,
+        callback: Callable[[Any, int, Any, Any], None],
+    ) -> _ScriptedRawInputStream:
+        stream = _ScriptedRawInputStream(
+            samplerate=samplerate,
+            channels=channels,
+            dtype=dtype,
+            callback=callback,
+            script=self._script,
+            on_start=self._on_start,
+        )
+        self.streams.append(stream)
+        return stream
+
+
+def test_pcm_float32_rms() -> None:
+    assert pcm_float32_rms(b"") == 0.0
+    assert pcm_float32_rms(b"\x00\x00") == 0.0
+    assert pcm_float32_rms(_pcm_chunk(0.0, 16)) == 0.0
+    assert math.isclose(pcm_float32_rms(_pcm_chunk(0.5, 16)), 0.5, rel_tol=1e-6)
+    assert math.isclose(pcm_float32_rms(_pcm_chunk(-0.25, 8)), 0.25, rel_tol=1e-6)
+    # Partial trailing bytes are ignored cleanly.
+    assert math.isclose(pcm_float32_rms(_pcm_chunk(0.5, 4) + b"\xaa\xbb"), 0.5, rel_tol=1e-6)
+    # Non-finite samples are ignored safely.
+    bad = struct.pack("<3f", float("nan"), float("inf"), 0.25)
+    assert math.isclose(pcm_float32_rms(bad), 0.25, rel_tol=1e-6)
+    assert pcm_float32_rms(struct.pack("<f", float("nan"))) == 0.0
+
+
+def test_voice_vad_settings() -> None:
+    assert voice_vad_settings({}) == (
+        DEFAULT_SILENCE_THRESHOLD,
+        DEFAULT_SILENCE_SECONDS,
+        DEFAULT_MAX_UTTERANCE_SECONDS,
+    )
+    assert voice_vad_settings(
+        {
+            "MAXSE_VOICE_SILENCE_THRESHOLD": "0.03",
+            "MAXSE_VOICE_SILENCE_SECONDS": "0.8",
+            "MAXSE_VOICE_MAX_SECONDS": "15",
+        }
+    ) == (0.03, 0.8, 15.0)
+    assert voice_vad_settings(
+        {
+            "MAXSE_VOICE_SILENCE_THRESHOLD": "bad",
+            "MAXSE_VOICE_SILENCE_SECONDS": "-1",
+            "MAXSE_VOICE_MAX_SECONDS": "nan",
+        }
+    ) == (
+        DEFAULT_SILENCE_THRESHOLD,
+        DEFAULT_SILENCE_SECONDS,
+        DEFAULT_MAX_UTTERANCE_SECONDS,
+    )
+
+
+def test_is_stop_phrase() -> None:
+    for phrase in (
+        "stop listening",
+        "Exit voice mode.",
+        "  EXIT VOICE!  ",
+        "Quit voice?",
+        "stop-voice",
+        "Goodbye, Maxse!",
+    ):
+        assert is_stop_phrase(phrase) is True
+
+    for phrase in ("", "hello maxse", "please stop listening now", "keep going"):
+        assert is_stop_phrase(phrase) is False
+
+
+def test_record_utterance_vad_preroll_and_silence_cutoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("MAXSE_HOME", str(tmp_path / "maxse_home"))
+
+    # Use a deterministic fake clock so callback ordering is independent of CI timing.
+    clock = [0.0]
+    monkeypatch.setattr("maxse.voice.recorder.time.monotonic", lambda: clock[0])
+
+    # Emit more silent chunks than PRE_ROLL_CHUNKS so only the last PRE_ROLL_CHUNKS are kept.
+    prefix_chunks = [_pcm_chunk(0.001 * (i + 1), 4) for i in range(PRE_ROLL_CHUNKS + 2)]
+    speech_chunk = _pcm_chunk(0.2, 4)
+    trailing_1 = _pcm_chunk(0.001, 4)
+    trailing_2 = _pcm_chunk(0.002, 4)
+    ignored_after_done = _pcm_chunk(0.3, 4)
+    events: list[tuple[float, bytes]] = [(0.01 * i, c) for i, c in enumerate(prefix_chunks)]
+    events.extend(
+        [
+            (0.10, speech_chunk),
+            (0.14, trailing_1),
+            (0.17, trailing_2),
+            (0.20, ignored_after_done),
+        ]
+    )
+
+    class _SyncClockStream:
+        def __init__(self, **kwargs: Any) -> None:
+            self.samplerate = kwargs["samplerate"]
+            self.channels = kwargs["channels"]
+            self.dtype = kwargs["dtype"]
+            self._callback = kwargs["callback"]
+            self.entered = False
+            self.exited = False
+
+        def __enter__(self) -> _SyncClockStream:
+            self.entered = True
+            for timestamp, chunk in events:
+                clock[0] = timestamp
+                self._callback(chunk, len(chunk) // 4, None, 0)
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            self.exited = True
+
+    class _SyncClockSD:
+        def __init__(self) -> None:
+            self.streams: list[_SyncClockStream] = []
+
+        def RawInputStream(self, **kwargs: Any) -> _SyncClockStream:  # noqa: N802
+            stream = _SyncClockStream(**kwargs)
+            self.streams.append(stream)
+            return stream
+
+    sd = _SyncClockSD()
+    audio = record_utterance_vad(
+        silence_threshold=0.05,
+        silence_seconds=0.06,
+        max_seconds=5.0,
+        sounddevice_module=sd,
+    )
+
+    expected = b"".join(prefix_chunks[-PRE_ROLL_CHUNKS:] + [speech_chunk, trailing_1, trailing_2])
+    assert audio == expected
+    assert len(sd.streams) == 1
+    assert sd.streams[0].samplerate == SAMPLE_RATE
+    assert sd.streams[0].channels == 1
+    assert sd.streams[0].dtype == "float32"
+    assert sd.streams[0].entered is True
+    assert sd.streams[0].exited is True
+    assert list(tmp_path.rglob("*")) == []
+
+
+def test_record_utterance_vad_max_seconds_caps_speech() -> None:
+    speech = _pcm_chunk(0.2, 4)
+    sd = _ScriptedSoundDevice([(0.0, speech), (0.04, speech), (0.04, speech), (0.3, speech)])
+
+    audio = record_utterance_vad(
+        silence_threshold=0.05,
+        silence_seconds=5.0,
+        max_seconds=0.06,
+        sounddevice_module=sd,
+    )
+
+    assert len(audio) >= len(speech)
+    assert len(audio) < len(speech) * 4
+
+
+def test_record_utterance_vad_max_wait_seconds_returns_empty() -> None:
+    silence = _pcm_chunk(0.001, 4)
+    sd = _ScriptedSoundDevice([(0.0, silence), (0.02, silence)])
+
+    audio = record_utterance_vad(
+        silence_threshold=0.05,
+        silence_seconds=0.5,
+        max_wait_seconds=0.06,
+        sounddevice_module=sd,
+    )
+
+    assert audio == b""
+
+
+def test_record_utterance_vad_cancel_before_and_during() -> None:
+    pre_cancelled = CancelToken()
+    pre_cancelled.cancel()
+    sd_unused = _ScriptedSoundDevice([(0.0, _pcm_chunk(0.5, 4))])
+    assert record_utterance_vad(cancel=pre_cancelled, sounddevice_module=sd_unused) == b""
+    assert sd_unused.streams == []
+
+    mid_cancel = CancelToken()
+    speech = _pcm_chunk(0.2, 4)
+
+    def _trigger_cancel() -> None:
+        time.sleep(0.03)
+        mid_cancel.cancel()
+
+    canceller = threading.Thread(target=_trigger_cancel, daemon=True)
+    sd_mid = _ScriptedSoundDevice(
+        [(0.0, speech), (0.02, speech), (0.06, speech)],
+        on_start=canceller.start,
+    )
+    audio = record_utterance_vad(
+        cancel=mid_cancel,
+        silence_threshold=0.05,
+        silence_seconds=5.0,
+        max_seconds=5.0,
+        sounddevice_module=sd_mid,
+    )
+    canceller.join(timeout=1.0)
+    assert audio == b""
