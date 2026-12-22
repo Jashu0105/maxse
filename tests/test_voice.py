@@ -516,9 +516,22 @@ def test_speak_defaults_to_off_and_toggles_in_chat(
     assert spoken == ["spoken reply"]
     assert stops >= 1
 
-    # On non-macOS, /speak on prints the unavailable message and stays off.
+    # On Windows, /speak on enables spoken replies in chat.
     spoken.clear()
     monkeypatch.setattr(cli_main, "current_os", lambda: OSName.WINDOWS)
+    monkeypatch.setattr(
+        cli_main,
+        "build_provider",
+        lambda *_a, **_kw: MockProvider([[TextDelta("windows reply")]]),
+    )
+    monkeypatch.setattr("builtins.input", _input_sequence(["/speak on", "hello"]))
+    assert cli_main.main([]) == 0
+    assert "Spoken replies are on for this session." in capsys.readouterr().out
+    assert spoken == ["windows reply"]
+
+    # On unsupported OSes, /speak on prints the unavailable message and stays off.
+    spoken.clear()
+    monkeypatch.setattr(cli_main, "current_os", lambda: OSName.OTHER)
     monkeypatch.setattr(
         cli_main, "build_provider", lambda *_a, **_kw: MockProvider([[TextDelta("x")]])
     )
