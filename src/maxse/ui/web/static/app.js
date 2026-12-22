@@ -20,16 +20,26 @@
   var activeAssistantNode = null;
 
   var modelBadge = document.getElementById("model-badge");
+  var visionBadge = document.getElementById("vision-badge");
   var modelName = document.getElementById("model-name");
   var googleStatus = document.getElementById("google-status");
   var googleSigninBtn = document.getElementById("google-signin-btn");
   var googleCancelBtn = document.getElementById("google-cancel-btn");
   var googleSignoutBtn = document.getElementById("google-signout-btn");
+  var outlookStatus = document.getElementById("outlook-status");
+  var outlookSigninBtn = document.getElementById("outlook-signin-btn");
+  var outlookCancelBtn = document.getElementById("outlook-cancel-btn");
+  var outlookSignoutBtn = document.getElementById("outlook-signout-btn");
   var desktopCheckbox = document.getElementById("desktop-checkbox");
+  var speakCheckbox = document.getElementById("speak-checkbox");
   var newChatBtn = document.getElementById("new-chat-btn");
   var stopBtn = document.getElementById("stop-btn");
   var transcript = document.getElementById("transcript");
   var approvalsBox = document.getElementById("approvals");
+  var voiceStatus = document.getElementById("voice-status");
+  var voiceBtn = document.getElementById("voice-btn");
+  var voiceLiveBtn = document.getElementById("voice-live-btn");
+  var voiceStopBtn = document.getElementById("voice-stop-btn");
   var taskForm = document.getElementById("task-form");
   var taskInput = document.getElementById("task-input");
   var sendBtn = document.getElementById("send-btn");
@@ -54,34 +64,61 @@
     return div;
   }
 
-  function updateGoogleUi(google) {
-    if (!google.configured) {
-      googleStatus.textContent = "Google: not configured";
-      googleSigninBtn.hidden = false;
-      googleSigninBtn.disabled = true;
-      googleCancelBtn.hidden = true;
-      googleSignoutBtn.hidden = true;
+  function updateConnectorUi(statusEl, signinBtn, cancelBtn, signoutBtn, label, info) {
+    if (!info.configured) {
+      statusEl.textContent = label + ": not configured";
+      signinBtn.hidden = false;
+      signinBtn.disabled = true;
+      cancelBtn.hidden = true;
+      signoutBtn.hidden = true;
       return;
     }
-    if (google.waiting) {
-      googleStatus.textContent = "Google: waiting for sign-in...";
-      googleSigninBtn.hidden = true;
-      googleCancelBtn.hidden = false;
-      googleSignoutBtn.hidden = true;
+    if (info.waiting) {
+      statusEl.textContent = label + ": waiting for sign-in...";
+      signinBtn.hidden = true;
+      cancelBtn.hidden = false;
+      signoutBtn.hidden = true;
       return;
     }
-    if (google.signed_in) {
-      googleStatus.textContent = "Google: signed in";
-      googleSigninBtn.hidden = true;
-      googleCancelBtn.hidden = true;
-      googleSignoutBtn.hidden = false;
+    if (info.signed_in) {
+      statusEl.textContent = label + ": signed in";
+      signinBtn.hidden = true;
+      cancelBtn.hidden = true;
+      signoutBtn.hidden = false;
       return;
     }
-    googleStatus.textContent = "Google: signed out";
-    googleSigninBtn.hidden = false;
-    googleSigninBtn.disabled = false;
-    googleCancelBtn.hidden = true;
-    googleSignoutBtn.hidden = true;
+    statusEl.textContent = label + ": signed out";
+    signinBtn.hidden = false;
+    signinBtn.disabled = false;
+    cancelBtn.hidden = true;
+    signoutBtn.hidden = true;
+  }
+
+  function updateVisionUi(vision) {
+    if (vision && vision.allowed) {
+      visionBadge.textContent = "Screen vision: local (" + (vision.model || "default") + ")";
+      visionBadge.className = "badge";
+      return;
+    }
+    visionBadge.textContent = "Screen vision: off (local only)";
+    visionBadge.className = "badge muted";
+  }
+
+  function updateVoiceUi(voice) {
+    var listening = Boolean(voice.listening);
+    voiceBtn.disabled = listening;
+    voiceLiveBtn.disabled = listening;
+    voiceStopBtn.hidden = !listening;
+    speakCheckbox.checked = Boolean(voice.speak_enabled);
+    speakCheckbox.disabled = !voice.speak_supported;
+    speakCheckbox.title = voice.speak_supported
+      ? "Read assistant replies aloud"
+      : "Spoken replies are only available on macOS and Windows for now";
+    if (listening) {
+      voiceStatus.textContent = voice.live
+        ? "Live voice active (hands-free)..."
+        : "Listening for one utterance...";
+    }
   }
 
   function setBusy(busy) {
@@ -100,8 +137,29 @@
         desktopCheckbox.checked = Boolean(data.desktop);
         setBusy(Boolean(data.busy));
         if (data.google) {
-          updateGoogleUi(data.google);
+          updateConnectorUi(
+            googleStatus,
+            googleSigninBtn,
+            googleCancelBtn,
+            googleSignoutBtn,
+            "Google",
+            data.google
+          );
         }
+        if (data.outlook) {
+          updateConnectorUi(
+            outlookStatus,
+            outlookSigninBtn,
+            outlookCancelBtn,
+            outlookSignoutBtn,
+            "Outlook",
+            data.outlook
+          );
+        }
+        if (data.voice) {
+          updateVoiceUi(data.voice);
+        }
+        updateVisionUi(data.screen_vision);
       })
       .catch(function () {});
   }
@@ -155,6 +213,42 @@
     }
   }
 
+  function handleVoiceEvent(ev) {
+    if (ev.state === "listening") {
+      voiceStatus.textContent = ev.live
+        ? "Live voice active (hands-free)..."
+        : "Listening for one utterance...";
+      refreshStatus();
+    } else if (ev.state === "transcribing") {
+      voiceStatus.textContent = "Transcribing locally...";
+    } else if (ev.state === "transcript") {
+      if (ev.live) {
+        appendEntry("user", ev.text || "");
+        activeAssistantNode = null;
+      } else {
+        taskInput.value = ev.text || "";
+        taskInput.focus();
+        voiceStatus.textContent = "Review transcript and click Send.";
+      }
+    } else if (ev.state === "stopped") {
+      voiceStatus.textContent = "Voice stopped.";
+      refreshStatus();
+    } else if (ev.state === "error") {
+      if (ev.text) {
+        appendEntry("error", ev.text);
+      }
+      voiceStatus.textContent = "";
+      refreshStatus();
+    } else if (ev.state === "idle") {
+      if (voiceStatus.textContent !== "Review transcript and click Send.") {
+        voiceStatus.textContent = "";
+      }
+      refreshStatus();
+    } else if (ev.state === "speak") {
+      refreshStatus();
+    }
+  }
+
   function handleEvent(ev) {
     if (ev.kind === "text") {
       if (!activeAssistantNode) {
@@ -183,11 +277,13 @@
       transcript.textContent = "";
       approvalsBox.textContent = "";
       activeAssistantNode = null;
-    } else if (ev.kind === "google") {
+    } else if (ev.kind === "google" || ev.kind === "outlook") {
       if (ev.state === "error" && ev.text) {
         appendEntry("error", ev.text);
       }
       refreshStatus();
+    } else if (ev.kind === "voice") {
+      handleVoiceEvent(ev);
     }
   }
 
@@ -207,6 +303,20 @@
       });
   }
 
+  function startVoice(live) {
+    apiFetch("/api/voice/listen", {
+      method: "POST",
+      body: JSON.stringify({ live: live })
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().then(function (err) {
+          appendEntry("error", err.error || "Could not start voice listening");
+        });
+      }
+      return refreshStatus();
+    });
+  }
+
   taskForm.addEventListener("submit", function (event) {
     event.preventDefault();
     var text = taskInput.value.trim();
@@ -214,6 +324,7 @@
       return;
     }
     taskInput.value = "";
+    voiceStatus.textContent = "";
     appendEntry("user", text);
     activeAssistantNode = null;
     apiFetch("/api/task", {
@@ -245,6 +356,34 @@
     });
   });
 
+  speakCheckbox.addEventListener("change", function () {
+    var desired = speakCheckbox.checked;
+    apiFetch("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({ enabled: desired })
+    }).then(function (resp) {
+      if (!resp.ok) {
+        speakCheckbox.checked = !desired;
+        return resp.json().then(function (err) {
+          appendEntry("error", err.error || "Could not change spoken replies setting");
+        });
+      }
+      return refreshStatus();
+    });
+  });
+
+  voiceBtn.addEventListener("click", function () {
+    startVoice(false);
+  });
+
+  voiceLiveBtn.addEventListener("click", function () {
+    startVoice(true);
+  });
+
+  voiceStopBtn.addEventListener("click", function () {
+    apiFetch("/api/voice/stop", { method: "POST", body: "{}" });
+  });
+
   googleSigninBtn.addEventListener("click", function () {
     apiFetch("/api/google/signin", { method: "POST", body: "{}" })
       .then(function (resp) {
@@ -263,6 +402,26 @@
 
   googleSignoutBtn.addEventListener("click", function () {
     apiFetch("/api/google/signout", { method: "POST", body: "{}" });
+  });
+
+  outlookSigninBtn.addEventListener("click", function () {
+    apiFetch("/api/outlook/signin", { method: "POST", body: "{}" })
+      .then(function (resp) {
+        if (!resp.ok) {
+          return resp.json().then(function (err) {
+            appendEntry("error", err.error || "Outlook sign-in failed");
+          });
+        }
+        return refreshStatus();
+      });
+  });
+
+  outlookCancelBtn.addEventListener("click", function () {
+    apiFetch("/api/outlook/cancel", { method: "POST", body: "{}" });
+  });
+
+  outlookSignoutBtn.addEventListener("click", function () {
+    apiFetch("/api/outlook/signout", { method: "POST", body: "{}" });
   });
 
   refreshStatus().then(pollEvents);

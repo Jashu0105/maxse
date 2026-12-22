@@ -68,6 +68,11 @@ body {
   color: #ffd38a;
 }
 
+.badge.muted {
+  background: #232a35;
+  color: var(--muted);
+}
+
 .meta {
   font-size: 0.85rem;
   color: var(--muted);
@@ -80,7 +85,8 @@ body {
   gap: 10px;
 }
 
-.google-box {
+.google-box,
+.outlook-box {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -160,9 +166,21 @@ body {
   gap: 8px;
 }
 
+.voice-status {
+  min-height: 1.1em;
+  padding: 0 4px;
+}
+
 .composer {
   display: flex;
   gap: 10px;
+  align-items: stretch;
+}
+
+.composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: stretch;
 }
 

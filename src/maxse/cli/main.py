@@ -12,6 +12,7 @@ import sys
 import time
 import webbrowser
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ from maxse.tools.desktop import DesktopControl, sync_desktop_tools
 from maxse.tools.documents import document_tools
 from maxse.tools.files import file_tools
 from maxse.tools.registry import ToolRegistry
+from maxse.tools.screen import ScreenControl, is_loopback_provider, sync_screen_tools
 from maxse.tools.shell import shell_tools
 from maxse.tools.system import system_tools
 from maxse.tools.web import web_tools
@@ -57,7 +59,9 @@ from maxse.voice import (
     Transcriber,
     VoiceError,
     VoiceExtraMissing,
+    is_stop_phrase,
     record_until_enter,
+    record_utterance_vad,
 )
 
 DRY_RUN_NOTE = "dry run: no actions taken"
@@ -67,7 +71,8 @@ CHAT_HELP = (
     "  /allow FOLDER      allow an extra folder for this session\n"
     "  /desktop on|off    toggle desktop mouse/keyboard control\n"
     "  /voice             record a voice message (Enter to start/stop)\n"
-    "  /speak on|off      toggle spoken replies (macOS only; off by default)\n"
+    "  /voice live        hands-free continuous voice loop (say 'stop listening' or Ctrl+C)\n"
+    "  /speak on|off      toggle spoken replies (macOS and Windows; off by default)\n"
     "  /google signin|signout\n"
     "  /outlook signin|signout"
 )
@@ -150,6 +155,8 @@ def build_tools(
     browser: BrowserSession,
     google: GoogleSession,
     outlook: OutlookSession,
+    screen: ScreenControl | None = None,
+    vision_provider_factory: Callable[[], Provider] | None = None,
 ) -> tuple[ToolRegistry, Guard]:
     """Build the single session ToolRegistry and Guard."""
     cwd = Path.cwd()
@@ -169,7 +176,24 @@ def build_tools(
         for tool in pack:
             registry.register(tool)
     sync_desktop_tools(registry, desktop)
+    if screen is not None and vision_provider_factory is not None:
+        sync_screen_tools(registry, screen, vision_provider_factory)
     return registry, guard
+
+
+def _make_vision_provider_factory(settings: Settings) -> Callable[[], Provider]:
+    vision_settings = (
+        replace(settings, model=settings.vision_model) if settings.vision_model else settings
+    )
+
+    def _factory() -> Provider:
+        return build_provider(
+            vision_settings,
+            confirm_pull=_confirm_pull,
+            ask_secret=_ask_secret,
+        )
+
+    return _factory
 
 
 def _confirm_pull(model: str) -> bool:
@@ -244,12 +268,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     browser = BrowserSession()
     google = GoogleSession.from_env()
     outlook = OutlookSession.from_env()
-    registry, guard = build_tools(extra_roots, desktop, browser, google, outlook)
+    screen = ScreenControl(allowed=is_loopback_provider(settings))
+    vision_provider_factory = _make_vision_provider_factory(settings)
+    registry, guard = build_tools(
+        extra_roots,
+        desktop,
+        browser,
+        google,
+        outlook,
+        screen=screen,
+        vision_provider_factory=vision_provider_factory,
+    )
 
     if args.command == "menubar":
-        return _run_menubar(settings, desktop, browser, google, registry, dry_run=dry_run)
+        return _run_menubar(
+            settings,
+            desktop,
+            browser,
+            google,
+            outlook,
+            registry,
+            dry_run=dry_run,
+            screen_vision_allowed=screen.allowed,
+        )
     if args.command == "tray":
-        return _run_tray(settings, desktop, browser, google, registry, dry_run=dry_run)
+        return _run_tray(
+            settings,
+            desktop,
+            browser,
+            google,
+            outlook,
+            registry,
+            dry_run=dry_run,
+            screen_vision_allowed=screen.allowed,
+        )
 
     try:
         provider = build_provider(
@@ -282,6 +334,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 desktop=desktop,
                 browser=browser,
                 google=google,
+                outlook=outlook,
+                screen_vision_allowed=screen.allowed,
                 dry_run=dry_run,
             )
         return _chat(
@@ -346,6 +400,10 @@ def _record_voice() -> bytes:
     return record_until_enter()
 
 
+def _record_voice_vad(cancel: CancelToken) -> bytes:
+    return record_utterance_vad(cancel=cancel)
+
+
 def _make_transcriber() -> Transcriber:
     return FasterWhisperTranscriber()
 
@@ -390,6 +448,156 @@ def _capture_voice_prompt(transcriber_holder: list[Transcriber]) -> str | None:
     return transcript
 
 
+def _execute_chat_task(
+    text: str,
+    *,
+    settings: Settings,
+    provider: Provider,
+    registry: ToolRegistry,
+    gate: ConsoleGate,
+    browser: BrowserSession,
+    speaker: SpeechPlayer,
+    speak_enabled: bool,
+    history: list[Message],
+    dry_run: bool,
+) -> bool:
+    """Run one task turn. Returns True if the task was cancelled."""
+    logger.info("chat message received: %s", UserContent(text))
+    sink = ConsoleSink()
+    snapshot = len(history)
+
+    def _exec_task(
+        cancel: CancelToken,
+        *,
+        msg: str = text,
+        task_sink: ConsoleSink = sink,
+    ) -> TaskResult:
+        return run_task(
+            msg,
+            history=history,
+            provider=provider,
+            registry=registry,
+            gate=gate,
+            sink=task_sink,
+            cancel=cancel,
+            step_limit=settings.step_limit,
+            dry_run=dry_run,
+        )
+
+    try:
+        result: TaskResult = _run_with_sigint_cancel(_exec_task)
+        sink.finish()
+        if result.stopped == "cancelled":
+            speaker.stop()
+            print("Task cancelled.")
+            return True
+        if result.stopped == "step_limit":
+            print("[stopped: reached step limit]")
+        if speak_enabled and result.text.strip():
+            try:
+                speaker.speak(result.text)
+            except VoiceError as exc:
+                print(f"maxse: {exc}", file=sys.stderr)
+        return False
+    except KeyboardInterrupt:
+        speaker.stop()
+        del history[snapshot:]
+        print("\nTask cancelled.")
+        return True
+    except ProviderError as exc:
+        del history[snapshot:]
+        print(f"maxse: {exc}", file=sys.stderr)
+        return False
+    finally:
+        browser.close()
+
+
+def _run_voice_live(
+    *,
+    settings: Settings,
+    provider: Provider,
+    registry: ToolRegistry,
+    gate: ConsoleGate,
+    browser: BrowserSession,
+    speaker: SpeechPlayer,
+    transcriber_holder: list[Transcriber],
+    history: list[Message],
+    dry_run: bool,
+) -> None:
+    """Hands-free VAD voice loop with typed-only approvals (Decision V3)."""
+    can_speak = speaker.supported(os_name=current_os())
+    if not can_speak:
+        print(SPEAK_UNAVAILABLE_MESSAGE)
+    print("Live voice mode active. Say 'stop listening' or press Ctrl+C to exit.")
+
+    try:
+        while True:
+            speaker.wait()
+            audio = b""
+            was_cancelled = False
+            try:
+
+                def _capture(cancel: CancelToken) -> bytes:
+                    nonlocal was_cancelled
+                    data = _record_voice_vad(cancel)
+                    was_cancelled = cancel.cancelled
+                    return data
+
+                audio = _run_with_sigint_cancel(_capture)
+                if was_cancelled:
+                    print("Live voice mode stopped.")
+                    return
+                if not audio:
+                    continue
+                if not transcriber_holder:
+                    transcriber_holder.append(_make_transcriber())
+                transcript = transcriber_holder[0].transcribe(audio)
+            except VoiceExtraMissing as exc:
+                print(str(exc))
+                return
+            except VoiceError as exc:
+                print(f"maxse: {exc}")
+                return
+            except KeyboardInterrupt:
+                print("\nLive voice mode stopped.")
+                return
+            finally:
+                del audio
+
+            cleaned = transcript.strip()
+            if not cleaned:
+                continue
+
+            logger.info("voice transcript received: %s", UserContent(cleaned))
+            print(f"You (voice): {cleaned}")
+
+            if is_stop_phrase(cleaned):
+                speaker.stop()
+                print("Live voice mode stopped.")
+                return
+
+            cancelled = _execute_chat_task(
+                cleaned,
+                settings=settings,
+                provider=provider,
+                registry=registry,
+                gate=gate,
+                browser=browser,
+                speaker=speaker,
+                speak_enabled=can_speak,
+                history=history,
+                dry_run=dry_run,
+            )
+            if cancelled:
+                print("Live voice mode stopped.")
+                return
+    except KeyboardInterrupt:
+        speaker.stop()
+        print("\nLive voice mode stopped.")
+    finally:
+        speaker.stop()
+
+
 def _chat(
     *,
     settings: Settings,
@@ -429,6 +637,20 @@ def _chat(
             if not text:
                 continue
 
+            if text == "/voice live":
+                _run_voice_live(
+                    settings=settings,
+                    provider=provider,
+                    registry=registry,
+                    gate=gate,
+                    browser=browser,
+                    speaker=speaker,
+                    transcriber_holder=transcriber_holder,
+                    history=history,
+                    dry_run=dry_run,
+                )
+                continue
+
             if text.startswith("/"):
                 voice_prompt, speak_enabled = _handle_chat_command(
                     text,
@@ -445,51 +667,18 @@ def _chat(
                     continue
                 text = voice_prompt
 
-            logger.info("chat message received: %s", UserContent(text))
-            sink = ConsoleSink()
-            snapshot = len(history)
-
-            def _exec_task(
-                cancel: CancelToken,
-                *,
-                msg: str = text,
-                task_sink: ConsoleSink = sink,
-            ) -> TaskResult:
-                return run_task(
-                    msg,
-                    history=history,
-                    provider=provider,
-                    registry=registry,
-                    gate=gate,
-                    sink=task_sink,
-                    cancel=cancel,
-                    step_limit=settings.step_limit,
-                    dry_run=dry_run,
-                )
-
-            try:
-                result: TaskResult = _run_with_sigint_cancel(_exec_task)
-                sink.finish()
-                if result.stopped == "cancelled":
-                    speaker.stop()
-                    print("Task cancelled.")
-                else:
-                    if result.stopped == "step_limit":
-                        print("[stopped: reached step limit]")
-                    if speak_enabled and result.text.strip():
-                        try:
-                            speaker.speak(result.text)
-                        except VoiceError as exc:
-                            print(f"maxse: {exc}", file=sys.stderr)
-            except KeyboardInterrupt:
-                speaker.stop()
-                del history[snapshot:]
-                print("\nTask cancelled.")
-            except ProviderError as exc:
-                del history[snapshot:]
-                print(f"maxse: {exc}", file=sys.stderr)
-            finally:
-                browser.close()
+            _execute_chat_task(
+                text,
+                settings=settings,
+                provider=provider,
+                registry=registry,
+                gate=gate,
+                browser=browser,
+                speaker=speaker,
+                speak_enabled=speak_enabled,
+                history=history,
+                dry_run=dry_run,
+            )
     finally:
         speaker.stop()
 
@@ -514,7 +703,7 @@ def _handle_chat_command(
         return _capture_voice_prompt(transcriber_holder), speak_enabled
 
     if command == "/speak on":
-        if current_os() is not OSName.MACOS:
+        if not speaker.supported(os_name=current_os()):
             print(SPEAK_UNAVAILABLE_MESSAGE)
             return None, False
         print("Spoken replies are on for this session.")
@@ -592,6 +781,8 @@ def _run_gui(
     desktop: DesktopControl,
     browser: BrowserSession,
     google: GoogleSession,
+    outlook: OutlookSession,
+    screen_vision_allowed: bool = False,
     dry_run: bool,
 ) -> int:
     app = WebApp(
@@ -600,6 +791,9 @@ def _run_gui(
         registry=registry,
         desktop=desktop,
         google=google,
+        outlook=outlook,
+        speaker=_make_speaker(),
+        screen_vision_allowed=screen_vision_allowed,
         browser=browser,
         dry_run=dry_run,
     )
@@ -614,6 +808,7 @@ def _run_gui(
         print(file=sys.stderr)
         return 130
     finally:
+        app.stop()
         server.close()
 
 
@@ -650,10 +845,12 @@ def _make_app_controller(
     desktop: DesktopControl,
     browser: BrowserSession,
     google: GoogleSession,
+    outlook: OutlookSession,
     registry: ToolRegistry,
     *,
     dry_run: bool,
     is_macos: bool,
+    screen_vision_allowed: bool = False,
 ) -> tuple[AppController, Callable[[], None]]:
     server_holder: list[WebServer] = []
     app_holder: list[WebApp] = []
@@ -668,6 +865,9 @@ def _make_app_controller(
             registry=registry,
             desktop=desktop,
             google=google,
+            outlook=outlook,
+            speaker=_make_speaker(),
+            screen_vision_allowed=screen_vision_allowed,
             browser=browser,
             dry_run=dry_run,
         )
@@ -686,6 +886,8 @@ def _make_app_controller(
             app_holder[0].stop()
 
     def _cleanup() -> None:
+        if app_holder:
+            app_holder[0].stop()
         if server_holder:
             server_holder[0].close()
 
@@ -710,15 +912,25 @@ def _run_menubar(
     desktop: DesktopControl,
     browser: BrowserSession,
     google: GoogleSession,
+    outlook: OutlookSession,
     registry: ToolRegistry,
     *,
     dry_run: bool,
+    screen_vision_allowed: bool = False,
 ) -> int:
     if current_os() is not OSName.MACOS:
         print("the menu bar app is for macOS", file=sys.stderr)
         return 1
     controller, cleanup = _make_app_controller(
-        settings, desktop, browser, google, registry, dry_run=dry_run, is_macos=True
+        settings,
+        desktop,
+        browser,
+        google,
+        outlook,
+        registry,
+        dry_run=dry_run,
+        is_macos=True,
+        screen_vision_allowed=screen_vision_allowed,
     )
     try:
         return run_menubar(controller)
@@ -734,9 +946,11 @@ def _run_tray(
     desktop: DesktopControl,
     browser: BrowserSession,
     google: GoogleSession,
+    outlook: OutlookSession,
     registry: ToolRegistry,
     *,
     dry_run: bool,
+    screen_vision_allowed: bool = False,
 ) -> int:
     if current_os() is not OSName.WINDOWS:
         print("the tray app is for Windows", file=sys.stderr)
@@ -747,7 +961,15 @@ def _run_tray(
         print(f"maxse: {exc}", file=sys.stderr)
         return 1
     controller, cleanup = _make_app_controller(
-        settings, desktop, browser, google, registry, dry_run=dry_run, is_macos=False
+        settings,
+        desktop,
+        browser,
+        google,
+        outlook,
+        registry,
+        dry_run=dry_run,
+        is_macos=False,
+        screen_vision_allowed=screen_vision_allowed,
     )
     try:
         return run_tray(controller, hotkeys=hotkeys)

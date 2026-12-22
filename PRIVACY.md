@@ -4,7 +4,7 @@ Maxse stores no user data.
 
 ## What Maxse stores
 
-Nothing. Prompts, responses, conversation history, file contents, screenshots, clipboard contents, voice audio, voice transcripts, API keys, OAuth tokens, and task results exist only in memory while Maxse runs, and are cleared when the process exits. Maxse writes no log files, no config files, and no cache. The optional speech-to-text model weights are downloaded into `MAXSE_HOME` (default `~/.local/share/maxse/models`) only after you confirm the download prompt.
+Nothing. Prompts, responses, conversation history, file contents, screenshots, screen frames, clipboard contents, voice audio, voice transcripts, API keys, OAuth tokens, and task results exist only in memory while Maxse runs, and are cleared when the process exits. Screen capture PNG bytes are discarded immediately after the single local vision call and never enter conversation history. Maxse writes no log files, no config files, and no cache. The optional speech-to-text model weights are downloaded into `MAXSE_HOME` (default `~/.local/share/maxse/models`) only after you confirm the download prompt.
 
 ## What Maxse and its installers write outside Maxse's folders
 
@@ -33,13 +33,14 @@ Every network destination Maxse can contact is listed below. No telemetry, analy
 | `accounts.google.com` & `oauth2.googleapis.com` | Only when the user runs Google sign-in | OAuth 2.0 + PKCE authorization and token exchange |
 | `gmail.googleapis.com` | Only when signed in and the user approves Gmail search, read, or send | Approved search query, message ID, or outgoing email |
 | `www.googleapis.com/calendar/v3` | Only when signed in and the user approves reading calendar events | Time window query |
-| `login.microsoftonline.com` & `graph.microsoft.com` | Only when the user runs Outlook sign-in and approves Outlook mail or calendar tools | OAuth 2.0 + PKCE flow and approved mail/calendar requests |
+| `login.microsoftonline.com` & `graph.microsoft.com` | Only when the user runs Outlook sign-in (chat or web UI) and approves Outlook mail or calendar tools | OAuth 2.0 + PKCE flow and approved mail/calendar requests |
 | PyPI (`pypi.org` / `files.pythonhosted.org`) | Only during installation (`pip` / `install.sh` / `install.ps1`) | Package downloads |
-| Microphone (local device) | Local only, only while recording during `/voice` (between two Enter presses) | Nothing sent over the network; raw audio stays in memory only, is transcribed locally, and is discarded |
+| Microphone (local device) | Local only, while recording during `/voice` (between two Enter presses), `/voice live` (VAD loop), or web UI voice controls | Nothing sent over the network; raw audio stays in memory only, is transcribed locally, and is discarded |
 | Speech model host (`huggingface.co` via `faster-whisper`) | Once, only after the user confirms the speech model download prompt | Model name download into `MAXSE_HOME` (default `~/.local/share/maxse/models`); no audio or transcripts are ever sent |
-| macOS `say` (local system command) | Local only, when `/speak on` is active in chat on macOS | Final reply text passed locally as a single argument with no shell; nothing sent over the network |
+| macOS `say` / Windows PowerShell `SpeechSynthesizer` (local system command) | Local only, when `/speak on` or web UI **Speak replies** is active (or during `/voice live` on supported OSes) | Reply text passed locally with `shell=False` (single argument on macOS; `MAXSE_SPEAK_TEXT` environment variable on Windows, never interpolated into the script); nothing sent over the network |
+| Local display (`PIL.ImageGrab`, optional `maxse[vision]`) | Local only, when the user approves `describe_screen` and the active provider is loopback (`127.0.0.1` or `::1`) | Nothing sent to cloud providers; PNG bytes stay in memory only, are discarded in `finally`, and only text descriptions return to conversation history |
 
-Clipboard contents, email bodies, file contents, and web results are sent to the chosen model only after the corresponding tool runs (with per-action approval for sensitive reads, writes, external calls, destructive actions, and system actions). Trash and Recycle Bin moves are strictly local.
+Clipboard contents, email bodies, file contents, and web results are sent to the chosen model only after the corresponding tool runs (with per-action approval for sensitive reads, writes, external calls, destructive actions, and system actions). Screen frames are never sent to cloud or non-loopback providers. Trash and Recycle Bin moves are strictly local.
 
 ## How this is checked
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import secrets
 import threading
 import webbrowser
@@ -15,14 +16,26 @@ from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from maxse.connectors.google import GoogleError, GoogleSession
+from maxse.connectors.outlook import OutlookError, OutlookSession
 from maxse.core.agent import run_task
 from maxse.core.cancel import CancelToken
+from maxse.core.logging_setup import RedactUserContent, UserContent
 from maxse.core.settings import Settings
 from maxse.models.base import Message, Provider, ProviderError
 from maxse.safety.approval import Action, Check
 from maxse.tools.browser import BrowserSession
 from maxse.tools.desktop import DesktopControl, sync_desktop_tools
 from maxse.tools.registry import ToolRegistry
+from maxse.voice import (
+    SPEAK_UNAVAILABLE_MESSAGE,
+    FasterWhisperTranscriber,
+    SpeechPlayer,
+    Transcriber,
+    VoiceError,
+    VoiceExtraMissing,
+    is_stop_phrase,
+    record_utterance_vad,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY_BYTES = 64_000
@@ -41,6 +54,32 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
 }
+
+_ALLOW_EMPTY_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/stop",
+        "/api/clear",
+        "/api/google/signin",
+        "/api/google/cancel",
+        "/api/google/signout",
+        "/api/outlook/signin",
+        "/api/outlook/cancel",
+        "/api/outlook/signout",
+        "/api/voice/listen",
+        "/api/voice/stop",
+    }
+)
+
+logger = logging.getLogger(__name__)
+logger.addFilter(RedactUserContent())
+
+
+def _default_voice_recorder(cancel: CancelToken) -> bytes:
+    return record_utterance_vad(cancel=cancel)
+
+
+def _default_transcriber_factory() -> Transcriber:
+    return FasterWhisperTranscriber()
 
 
 class _QuietHandler(WSGIRequestHandler):
@@ -65,6 +104,11 @@ class WebApp:
         registry: ToolRegistry,
         desktop: DesktopControl,
         google: GoogleSession,
+        outlook: OutlookSession | None = None,
+        speaker: SpeechPlayer | None = None,
+        voice_recorder: Callable[[CancelToken], bytes] | None = None,
+        transcriber_factory: Callable[[], Transcriber] | None = None,
+        screen_vision_allowed: bool = False,
         browser: BrowserSession | None = None,
         checks: tuple[Check, ...] = (),
         dry_run: bool = False,
@@ -76,6 +120,15 @@ class WebApp:
         self.registry = registry
         self.desktop = desktop
         self.google = google
+        self.outlook: OutlookSession = OutlookSession() if outlook is None else outlook
+        self.speaker: SpeechPlayer = SpeechPlayer() if speaker is None else speaker
+        self._voice_recorder: Callable[[CancelToken], bytes] = (
+            _default_voice_recorder if voice_recorder is None else voice_recorder
+        )
+        self._transcriber_factory: Callable[[], Transcriber] = (
+            _default_transcriber_factory if transcriber_factory is None else transcriber_factory
+        )
+        self._screen_vision_allowed = screen_vision_allowed
         self.browser = browser
         self.checks = checks
         self.dry_run = dry_run
@@ -92,15 +145,31 @@ class WebApp:
         self._pending: dict[str, _PendingApproval] = {}
         self._google_waiting = False
         self._google_cancel: CancelToken | None = None
+        self._outlook_waiting = False
+        self._outlook_cancel: CancelToken | None = None
+        self._voice_listening = False
+        self._voice_live = False
+        self._voice_cancel: CancelToken | None = None
+        self._speak_enabled = False
+        self._transcriber: Transcriber | None = None
 
     def stop(self) -> None:
-        """Cancel any active task and deny all pending approvals."""
+        """Cancel any active task, stop voice listening/speaking, and deny pending approvals."""
         with self._lock:
             if self._cancel is not None:
                 self._cancel.cancel()
+            if self._voice_cancel is not None:
+                self._voice_cancel.cancel()
             for pending in self._pending.values():
                 pending.decision = False
                 pending.event.set()
+        self.speaker.stop()
+
+    def _get_transcriber(self) -> Transcriber:
+        with self._lock:
+            if self._transcriber is None:
+                self._transcriber = self._transcriber_factory()
+            return self._transcriber
 
     def _publish(self, event: dict[str, Any]) -> None:
         with self._lock:
@@ -227,7 +296,30 @@ class WebApp:
 
         return _WebSink(), _WebGate()
 
-    def _run_task_worker(self, task: str, cancel: CancelToken) -> None:
+    def _start_task(self, task: str) -> threading.Event | None:
+        done_event = threading.Event()
+        with self._lock:
+            if self._busy:
+                return None
+            self._busy = True
+            cancel = CancelToken()
+            self._cancel = cancel
+
+        self._publish({"kind": "status", "state": "running"})
+        thread = threading.Thread(
+            target=self._run_task_worker,
+            args=(task, cancel, done_event),
+            daemon=True,
+        )
+        thread.start()
+        return done_event
+
+    def _run_task_worker(
+        self,
+        task: str,
+        cancel: CancelToken,
+        done_event: threading.Event | None = None,
+    ) -> None:
         sink, gate = self._make_sink_and_gate(cancel)
         try:
             result = run_task(
@@ -242,6 +334,13 @@ class WebApp:
                 checks=self.checks,
                 dry_run=self.dry_run,
             )
+            with self._lock:
+                should_speak = self._speak_enabled and not cancel.cancelled
+            if should_speak and result.stopped != "cancelled" and result.text.strip():
+                try:
+                    self.speaker.speak(result.text)
+                except VoiceError as exc:
+                    self._publish({"kind": "error", "text": str(exc)})
             self._publish({"kind": "done", "stopped": result.stopped, "steps": result.steps})
         except ProviderError as exc:
             self._publish({"kind": "error", "text": str(exc)})
@@ -254,22 +353,143 @@ class WebApp:
                 self._busy = False
                 self._cancel = None
             self._publish({"kind": "status", "state": "idle"})
+            if done_event is not None:
+                done_event.set()
 
-    def _run_google_signin_worker(self, cancel: CancelToken) -> None:
+    def _run_signin_worker(
+        self,
+        *,
+        kind: str,
+        label: str,
+        sign_in_fn: Callable[[Callable[[str], Any], CancelToken | None], None],
+        error_cls: type[Exception],
+        cancel: CancelToken,
+        clear_state: Callable[[], None],
+    ) -> None:
         try:
-            self.google.sign_in(self._open_browser, cancel=cancel)
-            self._publish({"kind": "google", "state": "signed_in"})
+            sign_in_fn(self._open_browser, cancel)
+            self._publish({"kind": kind, "state": "signed_in"})
         except Exception as exc:
             if cancel.cancelled:
-                self._publish({"kind": "google", "state": "cancelled"})
-            elif isinstance(exc, GoogleError):
-                self._publish({"kind": "google", "state": "error", "text": str(exc)})
+                self._publish({"kind": kind, "state": "cancelled"})
+            elif isinstance(exc, error_cls):
+                self._publish({"kind": kind, "state": "error", "text": str(exc)})
             else:
-                self._publish({"kind": "google", "state": "error", "text": "Google sign-in failed"})
+                self._publish({"kind": kind, "state": "error", "text": f"{label} sign-in failed"})
         finally:
             with self._lock:
-                self._google_waiting = False
-                self._google_cancel = None
+                clear_state()
+
+    def _run_google_signin_worker(self, cancel: CancelToken) -> None:
+        def _clear() -> None:
+            self._google_waiting = False
+            self._google_cancel = None
+
+        self._run_signin_worker(
+            kind="google",
+            label="Google",
+            sign_in_fn=lambda opener, tok: self.google.sign_in(opener, cancel=tok),
+            error_cls=GoogleError,
+            cancel=cancel,
+            clear_state=_clear,
+        )
+
+    def _run_outlook_signin_worker(self, cancel: CancelToken) -> None:
+        def _clear() -> None:
+            self._outlook_waiting = False
+            self._outlook_cancel = None
+
+        self._run_signin_worker(
+            kind="outlook",
+            label="Outlook",
+            sign_in_fn=lambda opener, tok: self.outlook.sign_in(opener, cancel=tok),
+            error_cls=OutlookError,
+            cancel=cancel,
+            clear_state=_clear,
+        )
+
+    def _run_voice_worker(self, live: bool, cancel: CancelToken) -> None:
+        first_iter = True
+        terminal_emitted = False
+        try:
+            while not cancel.cancelled:
+                self.speaker.wait()
+                if cancel.cancelled:
+                    break
+                if not first_iter:
+                    self._publish({"kind": "voice", "state": "listening", "live": live})
+                first_iter = False
+
+                audio = b""
+                try:
+                    audio = self._voice_recorder(cancel)
+                    if cancel.cancelled:
+                        break
+                    if not audio:
+                        if not live:
+                            break
+                        continue
+                    self._publish({"kind": "voice", "state": "transcribing", "live": live})
+                    transcript = self._get_transcriber().transcribe(audio).strip()
+                except VoiceExtraMissing as exc:
+                    self._publish({"kind": "voice", "state": "error", "text": str(exc)})
+                    terminal_emitted = True
+                    break
+                except VoiceError as exc:
+                    self._publish({"kind": "voice", "state": "error", "text": str(exc)})
+                    terminal_emitted = True
+                    break
+                except Exception:
+                    self._publish({"kind": "voice", "state": "error", "text": "voice input failed"})
+                    terminal_emitted = True
+                    break
+                finally:
+                    del audio
+
+                if not transcript:
+                    if not live:
+                        break
+                    continue
+
+                logger.info("voice transcript received: %s", UserContent(transcript))
+                if is_stop_phrase(transcript):
+                    self.speaker.stop()
+                    self._publish({"kind": "voice", "state": "stopped", "text": transcript})
+                    terminal_emitted = True
+                    break
+
+                if not live:
+                    self._publish(
+                        {"kind": "voice", "state": "transcript", "text": transcript, "live": False}
+                    )
+                    break
+
+                done_event = self._start_task(transcript)
+                if done_event is None:
+                    self._publish(
+                        {
+                            "kind": "voice",
+                            "state": "error",
+                            "text": "a task is already running",
+                        }
+                    )
+                    terminal_emitted = True
+                    break
+
+                self._publish(
+                    {"kind": "voice", "state": "transcript", "text": transcript, "live": True}
+                )
+
+                while not done_event.wait(timeout=0.05):
+                    if cancel.cancelled:
+                        break
+        finally:
+            with self._lock:
+                self._voice_listening = False
+                self._voice_live = False
+                self._voice_cancel = None
+            if not terminal_emitted:
+                self._publish({"kind": "voice", "state": "idle", "live": False})
 
     def __call__(self, environ: dict[str, Any], start_response: Callable[..., Any]) -> list[bytes]:
         if not self._valid_host(environ):
@@ -295,6 +515,11 @@ class WebApp:
 
         if method == "GET" and path == "/api/status":
             with self._lock:
+                vision_model = (
+                    (self.settings.vision_model or self.settings.model)
+                    if self._screen_vision_allowed
+                    else None
+                )
                 payload = {
                     "provider": self.settings.provider,
                     "model": self.settings.model,
@@ -306,6 +531,21 @@ class WebApp:
                         "configured": self.google.configured(),
                         "signed_in": self.google.signed_in(),
                         "waiting": self._google_waiting,
+                    },
+                    "outlook": {
+                        "configured": self.outlook.configured(),
+                        "signed_in": self.outlook.signed_in(),
+                        "waiting": self._outlook_waiting,
+                    },
+                    "voice": {
+                        "listening": self._voice_listening,
+                        "live": self._voice_live,
+                        "speak_enabled": self._speak_enabled,
+                        "speak_supported": self.speaker.supported(),
+                    },
+                    "screen_vision": {
+                        "allowed": self._screen_vision_allowed,
+                        "model": vision_model,
                     },
                 }
             return self._respond_json(start_response, "200 OK", payload)
@@ -328,42 +568,31 @@ class WebApp:
                 start_response, "405 Method Not Allowed", {"error": "method not allowed"}
             )
 
-        allow_empty = path in {
-            "/api/stop",
-            "/api/clear",
-            "/api/google/signin",
-            "/api/google/cancel",
-            "/api/google/signout",
-        }
-        body, err = self._read_json_body(environ, allow_empty=allow_empty)
+        body, err = self._read_json_body(environ, allow_empty=path in _ALLOW_EMPTY_PATHS)
         if err is not None or body is None:
             return self._respond_json(
                 start_response, "400 Bad Request", {"error": err or "bad request"}
             )
 
+        return self._dispatch_post(path, body, start_response)
+
+    def _dispatch_post(
+        self,
+        path: str,
+        body: dict[str, Any],
+        start_response: Callable[..., Any],
+    ) -> list[bytes]:
         if path == "/api/task":
             raw_task = body.get("task")
             if not isinstance(raw_task, str) or not raw_task.strip():
                 return self._respond_json(
                     start_response, "400 Bad Request", {"error": "task must not be empty"}
                 )
-            task = raw_task.strip()
-            with self._lock:
-                if self._busy:
-                    return self._respond_json(
-                        start_response, "409 Conflict", {"error": "a task is already running"}
-                    )
-                self._busy = True
-                cancel = CancelToken()
-                self._cancel = cancel
-
-            self._publish({"kind": "status", "state": "running"})
-            thread = threading.Thread(
-                target=self._run_task_worker,
-                args=(task, cancel),
-                daemon=True,
-            )
-            thread.start()
+            done_event = self._start_task(raw_task.strip())
+            if done_event is None:
+                return self._respond_json(
+                    start_response, "409 Conflict", {"error": "a task is already running"}
+                )
             return self._respond_json(start_response, "202 Accepted", {"ok": True})
 
         if path == "/api/approval":
@@ -430,12 +659,11 @@ class WebApp:
                 self._google_cancel = cancel
 
             self._publish({"kind": "google", "state": "waiting"})
-            thread = threading.Thread(
+            threading.Thread(
                 target=self._run_google_signin_worker,
                 args=(cancel,),
                 daemon=True,
-            )
-            thread.start()
+            ).start()
             return self._respond_json(start_response, "202 Accepted", {"ok": True})
 
         if path == "/api/google/cancel":
@@ -448,6 +676,97 @@ class WebApp:
             self.google.sign_out()
             self._publish({"kind": "google", "state": "signed_out"})
             return self._respond_json(start_response, "200 OK", {"ok": True})
+
+        if path == "/api/outlook/signin":
+            if not self.outlook.configured():
+                return self._respond_json(
+                    start_response,
+                    "400 Bad Request",
+                    {
+                        "error": (
+                            "set MAXSE_MICROSOFT_CLIENT_ID to your Microsoft application ID first"
+                        )
+                    },
+                )
+            with self._lock:
+                if self._outlook_waiting:
+                    return self._respond_json(
+                        start_response,
+                        "409 Conflict",
+                        {"error": "Outlook sign-in is already waiting"},
+                    )
+                self._outlook_waiting = True
+                cancel = CancelToken()
+                self._outlook_cancel = cancel
+
+            self._publish({"kind": "outlook", "state": "waiting"})
+            threading.Thread(
+                target=self._run_outlook_signin_worker,
+                args=(cancel,),
+                daemon=True,
+            ).start()
+            return self._respond_json(start_response, "202 Accepted", {"ok": True})
+
+        if path == "/api/outlook/cancel":
+            with self._lock:
+                if self._outlook_cancel is not None:
+                    self._outlook_cancel.cancel()
+            return self._respond_json(start_response, "200 OK", {"ok": True})
+
+        if path == "/api/outlook/signout":
+            self.outlook.sign_out()
+            self._publish({"kind": "outlook", "state": "signed_out"})
+            return self._respond_json(start_response, "200 OK", {"ok": True})
+
+        if path == "/api/voice/listen":
+            live = body.get("live", False)
+            if not isinstance(live, bool):
+                return self._respond_json(
+                    start_response, "400 Bad Request", {"error": "live must be true or false"}
+                )
+            with self._lock:
+                if self._voice_listening:
+                    return self._respond_json(
+                        start_response,
+                        "409 Conflict",
+                        {"error": "voice listening is already active"},
+                    )
+                self._voice_listening = True
+                self._voice_live = live
+                cancel = CancelToken()
+                self._voice_cancel = cancel
+
+            self._publish({"kind": "voice", "state": "listening", "live": live})
+            threading.Thread(
+                target=self._run_voice_worker,
+                args=(live, cancel),
+                daemon=True,
+            ).start()
+            return self._respond_json(start_response, "202 Accepted", {"ok": True, "live": live})
+
+        if path == "/api/voice/stop":
+            with self._lock:
+                if self._voice_cancel is not None:
+                    self._voice_cancel.cancel()
+            self.speaker.stop()
+            return self._respond_json(start_response, "200 OK", {"ok": True})
+
+        if path == "/api/voice/speak":
+            enabled = body.get("enabled")
+            if not isinstance(enabled, bool):
+                return self._respond_json(
+                    start_response, "400 Bad Request", {"error": "enabled must be true or false"}
+                )
+            if enabled and not self.speaker.supported():
+                return self._respond_json(
+                    start_response, "400 Bad Request", {"error": SPEAK_UNAVAILABLE_MESSAGE}
+                )
+            with self._lock:
+                self._speak_enabled = enabled
+            if not enabled:
+                self.speaker.stop()
+            self._publish({"kind": "voice", "state": "speak", "speak_enabled": enabled})
+            return self._respond_json(start_response, "200 OK", {"speak_enabled": enabled})
 
         return self._respond_json(start_response, "404 Not Found", {"error": "unknown endpoint"})
 

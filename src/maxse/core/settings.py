@@ -26,6 +26,7 @@ class Settings:
     step_limit: int = DEFAULT_STEP_LIMIT
     ollama_url: str = DEFAULT_OLLAMA_URL
     openai_base_url: str | None = None
+    vision_model: str | None = None
 
     @classmethod
     def from_env(
@@ -58,6 +59,7 @@ class Settings:
             step_limit=_step_limit(env),
             ollama_url=ollama_url,
             openai_base_url=openai_base_url,
+            vision_model=_text(env, "MAXSE_VISION_MODEL"),
         )
 
 

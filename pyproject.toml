@@ -44,6 +44,7 @@ voice = [
     "faster-whisper>=1.0",
     "sounddevice>=0.4",
 ]
+vision = ["pillow>=10.0"]
 
 [project.scripts]
 maxse = "maxse.cli.main:main"

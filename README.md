@@ -15,26 +15,25 @@ Maxse is a local-first personal AI assistant for macOS (primary) and Windows 11 
 - Opt-in desktop control (`click`, `type_text`, off by default)
 - Web search (`DuckDuckGo HTML`), `robots.txt`-respecting page fetcher, and ephemeral Chromium browser tools via Playwright
 - Google Gmail & Calendar connector (in chat and in the local browser UI)
-- Microsoft Outlook Mail & Calendar connector (in the chat)
-- Local-only web interface (`maxse gui`) protected by a per-launch token and strict CSP
+- Microsoft Outlook Mail & Calendar connector (in chat and in the local browser UI)
+- Local-only web interface (`maxse gui`) protected by a per-launch token and strict CSP, with Google/Outlook sign-in, voice/live voice, spoken replies, and screen vision status
 - Native macOS menu bar app (`maxse menubar`), Windows system tray app (`maxse tray`) with global hotkeys, and opt-in start-at-login (`maxse login on|off|status`)
-- One-step user installers (`install.sh`, `install.ps1`) and standalone app packaging (`Maxse.dmg`, `MaxseSetup.exe`)
-- Local push-to-talk voice input (`/voice`, Enter to start/stop, audio kept in memory only, transcript confirmation before sending) with `pip install -e ".[voice]"`
-- Spoken replies on macOS via `say` (`/speak on` / `/speak off`, off by default)
+- One-step user installers (`install.sh`, `install.ps1`) and standalone app packaging (`Maxse.dmg`, `MaxseSetup.exe`), including `--with-vision`
+- Local voice input: push-to-talk (`/voice`, Enter to start/stop, transcript confirmation before sending) and hands-free VAD continuous listening (`/voice live`, stop phrases or Ctrl+C), with audio kept in memory only and `pip install -e ".[voice]"`
+- Spoken replies on macOS (`say`) and Windows (PowerShell `System.Speech.Synthesis.SpeechSynthesizer` via `MAXSE_SPEAK_TEXT`, zero script interpolation), toggled with `/speak on` / `/speak off` (off by default) or the web UI toggle
+- Opt-in local-only screen vision (`describe_screen` with `pip install -e ".[vision]"` and optional `MAXSE_VISION_MODEL`): in-memory PNG capture sent only to loopback Ollama or loopback OpenAI-compatible servers (`127.0.0.1` or `::1`), refused for cloud/non-loopback providers
 
 **Not yet:**
 - Hold-to-talk voice input (needs a system-wide hotkey)
-- Spoken replies on Windows
+- Spoken replies on Linux / other OSes
 - Global hotkeys on macOS (use the menu bar items)
-- Screenshot capture tool
 - Apple Calendar / Reminders integration
-- Outlook sign-in inside the local browser interface (use `/outlook signin` in chat)
 - Exact output volume control on Windows (use keyboard volume keys)
 - macOS code signing and notarization (see [docs/macos-permissions.md](docs/macos-permissions.md))
 
 ## Install for everyday use
 
-- **macOS / Linux:** run `./install.sh` (installs into `~/.local/share/maxse` and links `~/.local/bin/maxse`, no `sudo` needed).
+- **macOS / Linux:** run `./install.sh` (installs into `~/.local/share/maxse` and links `~/.local/bin/maxse`, no `sudo` needed). Optional flags: `--with-voice`, `--with-vision`, `--with-desktop`, `--with-browser`, `--all`.
 - **Windows 11:** run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` (installs into `%LOCALAPPDATA%\Maxse` and adds a Start Menu shortcut, no administrator rights needed).
 - **Standalone installers:** build with [packaging/macos/build_app.sh](packaging/macos/build_app.sh) (`dist/Maxse.dmg`) or [packaging/windows/build_app.ps1](packaging/windows/build_app.ps1) (`dist/MaxseSetup.exe`).
 
@@ -87,7 +86,7 @@ By default Maxse connects to local **Ollama** at `http://127.0.0.1:11434` using 
 
 ## Commands
 
-- `maxse` — start interactive chat (`maxse>`). Supports `/help`, `/allow FOLDER`, `/desktop on|off`, `/voice`, `/speak on|off`, `/google signin|signout`, `/outlook signin|signout`. Ctrl+C cancels a running task, sign-in, recording, or spoken reply; Ctrl+D exits.
+- `maxse` — start interactive chat (`maxse>`). Supports `/help`, `/allow FOLDER`, `/desktop on|off`, `/voice`, `/voice live`, `/speak on|off`, `/google signin|signout`, `/outlook signin|signout`. Ctrl+C cancels a running task, sign-in, recording, live voice loop, or spoken reply; Ctrl+D exits.
 - `maxse run "TASK"` — run a single task and exit.
 - `maxse gui` — start the local web interface on `127.0.0.1`, print its tokenized URL, and open a browser.
 - `maxse menubar` — start the macOS menu bar app.
@@ -112,8 +111,12 @@ Settings come only from environment variables. Maxse never writes a config file.
 | `ANTHROPIC_API_KEY` | prompted if unset | Anthropic API key (held in memory only) |
 | `MAXSE_DESKTOP_CONTROL` | off | `1`, `true`, `yes`, or `on` enables desktop mouse/keyboard control |
 | `MAXSE_HOME` | `~/.local/share/maxse` | Base folder for optional downloaded speech models (`$MAXSE_HOME/models`), created only after download consent |
-| `MAXSE_VOICE_MODEL` | `base` | `faster-whisper` model name for `/voice` |
-| `MAXSE_VOICE_LANGUAGE` | auto-detect | Optional language code for `/voice` transcription |
+| `MAXSE_VOICE_MODEL` | `base` | `faster-whisper` model name for `/voice` and `/voice live` |
+| `MAXSE_VOICE_LANGUAGE` | auto-detect | Optional language code for voice transcription |
+| `MAXSE_VOICE_SILENCE_THRESHOLD` | `0.015` | Float32 RMS energy threshold for `/voice live` VAD |
+| `MAXSE_VOICE_SILENCE_SECONDS` | `1.2` | Trailing silence duration (seconds) before ending a `/voice live` utterance |
+| `MAXSE_VOICE_MAX_SECONDS` | `30.0` | Maximum duration (seconds) of a single `/voice live` utterance |
+| `MAXSE_VISION_MODEL` | active `MAXSE_MODEL` | Optional loopback vision model override used by `describe_screen` |
 | `MAXSE_GOOGLE_CLIENT_ID` | none | Google OAuth Desktop app client ID |
 | `MAXSE_GOOGLE_CLIENT_SECRET` | none | Optional Google OAuth client secret |
 | `MAXSE_MICROSOFT_CLIENT_ID` | none | Microsoft Entra public client application ID |
@@ -134,14 +137,15 @@ Settings come only from environment variables. Maxse never writes a config file.
 | Web search, page fetch, Playwright browser | built | built | Fresh browser context per task |
 | Document reader (PDF, Word, Excel, OCR images) | built | built | Needs `maxse[documents]` and `tesseract` for images |
 | Google Gmail & Calendar (chat + web UI) | built | built | Per-session in-memory OAuth PKCE |
-| Microsoft Outlook Mail & Calendar (chat) | built | built | Web UI Outlook sign-in is planned |
+| Microsoft Outlook Mail & Calendar (chat + web UI) | built | built | Per-session in-memory OAuth PKCE |
 | Local web interface (`maxse gui`) | built | built | Loopback `127.0.0.1` with per-launch token |
 | Menu bar / System tray | built | built | `rumps` on macOS; `pystray` + `Pillow` on Windows |
 | Global hotkeys | gap | built | Windows `RegisterHotKey`; macOS uses the menu bar |
-| Voice input (`/voice`) | built | built | Optional `maxse[voice]` extra; audio stays in memory only; approvals stay typed |
-| Spoken replies (`/speak on\|off`) | built | gap | Uses macOS `say` (off by default); other OSes print a clear message |
+| Voice input (`/voice`, `/voice live`) | built | built | Optional `maxse[voice]` extra; audio stays in memory only; approvals stay typed / click-only |
+| Spoken replies (`/speak on\|off`) | built | built | macOS `say`; Windows PowerShell `SpeechSynthesizer` (`MAXSE_SPEAK_TEXT`); off by default |
+| Screen vision (`describe_screen`) | built | built | Optional `maxse[vision]` extra; in-memory PNG; loopback-only (`127.0.0.1` / `::1`) per Decision D2 |
 | Launch at login (`maxse login`) | built | built | LaunchAgent plist on macOS; `HKCU` Run key on Windows |
-| Screenshots & Apple Calendar | planned | planned | Not built in 0.2.0 |
+| Apple Calendar | planned | planned | Not built yet |
 | Code signing & notarization | gap | gap | Unsigned bundles in 0.2.0 |
 
 ## Privacy and security
