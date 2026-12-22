@@ -18,7 +18,12 @@ from maxse.models.base import (
     ToolCall,
     ToolCallRequest,
     ToolSpec,
+    is_loopback_url,
     parse_json,
+)
+
+IMAGES_NON_LOOPBACK_ERROR = (
+    "screen images can only be sent to a local OpenAI-compatible server at 127.0.0.1 or ::1."
 )
 
 
@@ -52,6 +57,18 @@ def to_wire(messages: Sequence[Message]) -> list[dict[str, Any]]:
                     ],
                 }
             )
+        elif msg.images:
+            content: list[dict[str, Any]] = []
+            if msg.content:
+                content.append({"type": "text", "text": msg.content})
+            for image in msg.images:
+                content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{image}"},
+                    }
+                )
+            wire.append({"role": msg.role, "content": content})
         else:
             wire.append({"role": msg.role, "content": msg.content})
     return wire
@@ -92,11 +109,16 @@ class OpenAICompatibleProvider(Provider):
     def __repr__(self) -> str:
         return f"OpenAICompatibleProvider(base_url={self.base_url!r}, model={self.model!r})"
 
+    def _check_images_allowed(self, messages: Sequence[Message]) -> None:
+        if any(msg.images for msg in messages) and not is_loopback_url(self.base_url):
+            raise ProviderError(IMAGES_NON_LOOPBACK_ERROR)
+
     def stream(
         self,
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        self._check_images_allowed(messages)
         if self._client is not None:
             yield from self._stream_with_client(self._client, messages, tools)
             return
@@ -110,6 +132,7 @@ class OpenAICompatibleProvider(Provider):
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        self._check_images_allowed(messages)
         headers: dict[str, str] = {"content-type": "application/json"}
         if self._api_key:
             headers["authorization"] = f"Bearer {self._api_key}"

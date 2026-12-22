@@ -19,7 +19,12 @@ from maxse.models.base import (
     ToolCall,
     ToolCallRequest,
     ToolSpec,
+    is_loopback_url,
     parse_json,
+)
+
+IMAGES_NON_LOOPBACK_ERROR = (
+    "screen images can only be sent to a local Ollama server at 127.0.0.1 or ::1."
 )
 
 NOT_RUNNING = (
@@ -51,31 +56,30 @@ def _messages_to_wire(messages: Sequence[Message]) -> list[dict[str, Any]]:
     wire: list[dict[str, Any]] = []
     for msg in messages:
         if msg.role == "tool":
-            wire.append(
-                {
-                    "role": "tool",
-                    "content": msg.content,
-                    "tool_name": msg.tool_name,
-                }
-            )
+            item: dict[str, Any] = {
+                "role": "tool",
+                "content": msg.content,
+                "tool_name": msg.tool_name,
+            }
         elif msg.role == "assistant" and msg.tool_calls:
-            wire.append(
-                {
-                    "role": "assistant",
-                    "content": msg.content,
-                    "tool_calls": [
-                        {
-                            "function": {
-                                "name": call.name,
-                                "arguments": call.arguments,
-                            }
+            item = {
+                "role": "assistant",
+                "content": msg.content,
+                "tool_calls": [
+                    {
+                        "function": {
+                            "name": call.name,
+                            "arguments": call.arguments,
                         }
-                        for call in msg.tool_calls
-                    ],
-                }
-            )
+                    }
+                    for call in msg.tool_calls
+                ],
+            }
         else:
-            wire.append({"role": msg.role, "content": msg.content})
+            item = {"role": msg.role, "content": msg.content}
+        if msg.images:
+            item["images"] = list(msg.images)
+        wire.append(item)
     return wire
 
 
@@ -139,11 +143,16 @@ class OllamaProvider(Provider):
         if pull_data.get("status") != "success":
             raise ProviderError(f"Ollama could not download '{self.model}'.")
 
+    def _check_images_allowed(self, messages: Sequence[Message]) -> None:
+        if any(msg.images for msg in messages) and not is_loopback_url(self.base_url):
+            raise ProviderError(IMAGES_NON_LOOPBACK_ERROR)
+
     def stream(
         self,
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        self._check_images_allowed(messages)
         if self._client is not None:
             yield from self._stream_with_client(self._client, messages, tools)
             return
@@ -157,6 +166,7 @@ class OllamaProvider(Provider):
         messages: Sequence[Message],
         tools: Sequence[ToolSpec],
     ) -> Generator[Event, None, None]:
+        self._check_images_allowed(messages)
         self._ensure_model(client)
 
         payload: dict[str, Any] = {
