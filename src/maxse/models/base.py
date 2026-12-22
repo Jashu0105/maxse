@@ -15,11 +15,21 @@ LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1"})
 
 def is_loopback_url(url: str) -> bool:
     """Return True only for http/https URLs targeting 127.0.0.1 or ::1."""
+    if "\\" in url or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return False
+    stripped = url.strip()
+    if not stripped:
+        return False
     try:
-        parsed = urlparse(url.strip())
+        parsed = urlparse(stripped)
+        port = parsed.port
     except ValueError:
         return False
     if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return False
+    if port is not None and not 1 <= port <= 65535:
         return False
     return parsed.hostname in LOOPBACK_HOSTS
 

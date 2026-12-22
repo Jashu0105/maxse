@@ -47,17 +47,16 @@ def capture_screen_png() -> bytes:
     except ImportError as exc:
         raise SystemActionError(INSTALL_VISION_MESSAGE) from exc
 
+    buffer = io.BytesIO()
+    image: Any = None
     try:
         image = image_grab.grab()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
     except OSError as exc:
         raise SystemActionError(
             "could not capture the screen. Check Screen Recording permission on macOS."
         ) from exc
-
-    buffer = io.BytesIO()
-    try:
-        image.save(buffer, format="PNG")
-        return buffer.getvalue()
     finally:
         buffer.close()
         close = getattr(image, "close", None)

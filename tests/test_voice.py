@@ -481,6 +481,29 @@ def test_speech_player_supported_is_speaking_wait_and_errors() -> None:
     with pytest.raises(VoiceError, match="PowerShell"):
         SpeechPlayer(os_name=OSName.WINDOWS, popen=failing_popen).speak("hi")
 
+    # Embedded NUL raising ValueError from popen surfaces as VoiceError.
+    def nul_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
+        raise ValueError("embedded null byte")
+
+    with pytest.raises(VoiceError, match="say"):
+        SpeechPlayer(os_name=OSName.MACOS, popen=nul_popen).speak("hi\x00there")
+
+    # A stop() occurring concurrently inside popen terminates the new process immediately.
+    spawned: list[_FakeProcess] = []
+    race_player: SpeechPlayer
+
+    def racing_popen(*_a: Any, **_kw: Any) -> _FakeProcess:
+        race_player.stop()
+        new_proc = _FakeProcess()
+        spawned.append(new_proc)
+        return new_proc
+
+    race_player = SpeechPlayer(os_name=OSName.MACOS, popen=racing_popen)
+    race_player.speak("hello")
+    assert len(spawned) == 1
+    assert spawned[0].terminated is True
+    assert race_player.is_speaking() is False
+
 
 def test_speak_defaults_to_off_and_toggles_in_chat(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

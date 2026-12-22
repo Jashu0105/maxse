@@ -39,6 +39,7 @@ class SpeechPlayer:
         self._stream = stream
         self._lock = threading.Lock()
         self._process: Any = None
+        self._generation: int = 0
 
     def _resolve_os(self, os_name: OSName | None = None) -> OSName:
         if os_name is not None:
@@ -98,6 +99,8 @@ class SpeechPlayer:
             return
 
         self.stop()
+        with self._lock:
+            gen = self._generation
         popen = subprocess.Popen if self._popen is None else self._popen
         if target_os is OSName.MACOS:
             argv = ["say", text]
@@ -123,29 +126,38 @@ class SpeechPlayer:
 
         try:
             proc = popen(argv, **kwargs)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise VoiceError(error_message) from exc
 
         with self._lock:
-            self._process = proc
+            if self._generation != gen:
+                discarded = proc
+            else:
+                self._process = proc
+                discarded = None
+        if discarded is not None:
+            self._terminate_process(discarded)
 
-    def stop(self) -> None:
-        """Terminate any active speech synthesis process."""
-        with self._lock:
-            proc = self._process
-            self._process = None
-
-        if proc is None:
-            return
+    def _terminate_process(self, proc: Any) -> None:
         if proc.poll() is not None:
             return
-
         proc.terminate()
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=2)
+
+    def stop(self) -> None:
+        """Terminate any active speech synthesis process."""
+        with self._lock:
+            self._generation += 1
+            proc = self._process
+            self._process = None
+
+        if proc is None:
+            return
+        self._terminate_process(proc)
 
 
 _default_player = SpeechPlayer()

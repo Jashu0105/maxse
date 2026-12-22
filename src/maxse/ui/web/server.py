@@ -335,7 +335,7 @@ class WebApp:
                 dry_run=self.dry_run,
             )
             with self._lock:
-                should_speak = self._speak_enabled
+                should_speak = self._speak_enabled and not cancel.cancelled
             if should_speak and result.stopped != "cancelled" and result.text.strip():
                 try:
                     self.speaker.speak(result.text)
@@ -458,10 +458,10 @@ class WebApp:
                     terminal_emitted = True
                     break
 
-                self._publish(
-                    {"kind": "voice", "state": "transcript", "text": transcript, "live": live}
-                )
                 if not live:
+                    self._publish(
+                        {"kind": "voice", "state": "transcript", "text": transcript, "live": False}
+                    )
                     break
 
                 done_event = self._start_task(transcript)
@@ -475,6 +475,10 @@ class WebApp:
                     )
                     terminal_emitted = True
                     break
+
+                self._publish(
+                    {"kind": "voice", "state": "transcript", "text": transcript, "live": True}
+                )
 
                 while not done_event.wait(timeout=0.05):
                     if cancel.cancelled:
